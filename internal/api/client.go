@@ -114,10 +114,7 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 		}
 	}
 
-	serverReqID := resp.Header.Get(HeaderRequestID)
-	if serverReqID == "" {
-		serverReqID = reqID
-	}
+	serverReqID := resolveResponseRequestID(resp.Header.Get(HeaderRequestID), bodyBytes, reqID)
 	meta := &ResponseMeta{
 		StatusCode: resp.StatusCode,
 		RequestID:  serverReqID,
@@ -245,22 +242,51 @@ type apiErrorEnvelope struct {
 	Message   string         `json:"message"`
 	ErrorDesc string         `json:"error_description"`
 	RequestID string         `json:"requestId"`
+	TraceID   string         `json:"traceId"`
 	Details   map[string]any `json:"details"`
 	Data      map[string]any `json:"data"`
 }
 
+func resolveResponseRequestID(headerReqID string, body []byte, fallbackReqID string) string {
+	if trimmed := strings.TrimSpace(headerReqID); trimmed != "" {
+		return trimmed
+	}
+	if bodyID := extractBodyTraceID(body); bodyID != "" {
+		return bodyID
+	}
+	return fallbackReqID
+}
+
+func extractBodyTraceID(body []byte) string {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ""
+	}
+	var probe struct {
+		RequestID string `json:"requestId"`
+		TraceID   string `json:"traceId"`
+	}
+	if err := json.Unmarshal(trimmed, &probe); err != nil {
+		return ""
+	}
+	if id := strings.TrimSpace(probe.RequestID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(probe.TraceID)
+}
+
 func decodeSuccessPayload(body []byte, out any) error {
-	// Support both direct JSON objects and standard {"data": ...} wrappers.
+	// Support both direct JSON objects and standard {"code":"OK","data":...,"traceId":"..."} wrappers.
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(body, &probe); err == nil {
-		if rawData, hasData := probe["data"]; hasData && len(rawData) > 0 && string(rawData) != "null" {
-			// Only unwrap when the outer object looks like a response wrapper.
-			if _, hasCode := probe["code"]; hasCode {
-				return json.Unmarshal(rawData, out)
+		_, hasCode := probe["code"]
+		_, hasOK := probe["ok"]
+		if rawData, hasData := probe["data"]; hasData && (hasCode || hasOK) {
+			trimmed := bytes.TrimSpace(rawData)
+			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+				return nil
 			}
-			if _, hasOK := probe["ok"]; hasOK {
-				return json.Unmarshal(rawData, out)
-			}
+			return json.Unmarshal(trimmed, out)
 		}
 	}
 	return json.Unmarshal(body, out)
@@ -270,8 +296,10 @@ func mapHTTPError(status int, body []byte, requestID, idempotencyKey string) err
 	var parsed apiErrorEnvelope
 	_ = json.Unmarshal(body, &parsed)
 
-	if parsed.RequestID != "" {
-		requestID = parsed.RequestID
+	if strings.TrimSpace(parsed.RequestID) != "" {
+		requestID = strings.TrimSpace(parsed.RequestID)
+	} else if strings.TrimSpace(parsed.TraceID) != "" && (strings.TrimSpace(requestID) == "" || strings.HasPrefix(requestID, "req-")) {
+		requestID = strings.TrimSpace(parsed.TraceID)
 	}
 
 	errCode := strings.ToUpper(strings.TrimSpace(parsed.Code))
@@ -302,11 +330,11 @@ func mapHTTPError(status int, body []byte, requestID, idempotencyKey string) err
 	switch errCode {
 	case "CREDIT_APPROVAL_REQUIRED", "CONFIRMATION_REQUIRED":
 		return exitcode.ConfirmationError(errCode, msg, details, requestID)
-	case "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_UPGRADE_REQUIRED", "POLICY_BLOCKED", "FORBIDDEN":
+	case "CREDIT_INSUFFICIENT", "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_FEATURE_NOT_INCLUDED", "PLAN_UPGRADE_REQUIRED", "ACCOUNT_DISABLED", "POLICY_BLOCKED", "FORBIDDEN":
 		return exitcode.PolicyError(errCode, msg, details, requestID)
 	case "AUTH_REQUIRED", "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REVOKED", "INVALID_API_KEY", "DEVICE_CODE_EXPIRED", "DEVICE_AUTHORIZATION_DENIED":
 		return exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID)
-	case "INVALID_ARGUMENT", "VALIDATION_ERROR", "BAD_REQUEST":
+	case "VALIDATION_FAILED", "VALIDATION_ERROR", "BAD_REQUEST", "IDEMPOTENCY_KEY_REQUIRED", "INVALID_ARGUMENT":
 		return exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID)
 	}
 
@@ -384,10 +412,7 @@ func (c *Client) PollDeviceToken(ctx context.Context, deviceCode string) (*auth.
 	case "access_denied", "device_authorization_denied":
 		return nil, &auth.DevicePollError{Code: "access_denied", Message: msg}
 	default:
-		serverReqID := resp.Header.Get(HeaderRequestID)
-		if serverReqID == "" {
-			serverReqID = reqID
-		}
+		serverReqID := resolveResponseRequestID(resp.Header.Get(HeaderRequestID), bodyBytes, reqID)
 		return nil, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID, "")
 	}
 }

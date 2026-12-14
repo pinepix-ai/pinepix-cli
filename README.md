@@ -43,7 +43,7 @@ pinepix
 ├── estimate
 ├── image     run | edit | outpaint | remove-bg
 ├── video     run
-├── voice     list | tts
+├── voice     list | dub | tts
 ├── job       list | get | watch | cancel | download
 ├── remake    run | status
 ├── translate run | status

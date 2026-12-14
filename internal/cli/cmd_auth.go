@@ -413,7 +413,7 @@ func (a *App) newAuthAccountCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var info api.AccountInfo
+			var info api.UserProfile
 			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/me", nil, &info, nil)
 			if err != nil {
 				return err

@@ -111,10 +111,19 @@ func TestEndToEndAuthAndProfileLifecycle(t *testing.T) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(api.AccountInfo{
-				UserID:      "u-42",
-				DisplayName: "Aze",
-				AccountType: "team_owner",
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code":    "OK",
+				"message": "",
+				"traceId": "tr-me-42",
+				"data": api.UserProfile{
+					ID:          "u-42",
+					DisplayName: "Aze",
+					AvatarURL:   "https://cdn.pinepix.ai/u42.png",
+					Locale:      "zh-CN",
+					Timezone:    "Asia/Shanghai",
+					Roles:       []string{"USER"},
+					CreatedAt:   "2026-01-01T00:00:00Z",
+				},
 			})
 		}
 	}))
@@ -343,5 +352,305 @@ func TestUsageErrorsSchemaAndDramaInit(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dramaDir, rel)); err != nil {
 			t.Fatalf("expected %s to exist in drama workspace: %v", rel, err)
 		}
+	}
+}
+
+func TestPhase1ServerContractAlignment(t *testing.T) {
+	recorded := make(map[string]map[string]any)
+	recordedQueries := make(map[string]string)
+	var storageAuthSeen string
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		okResp := func(traceID string, data any) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code":    "OK",
+				"message": "",
+				"traceId": traceID,
+				"data":    data,
+			})
+		}
+
+		switch r.URL.Path {
+		case "/v1/credits":
+			okResp("tr-credits", map[string]any{
+				"personal": map[string]any{
+					"accountId":   "acc-1",
+					"ownerType":   "USER",
+					"ownerId":     "u-42",
+					"balance":     500,
+					"held":        20,
+					"available":   480,
+					"totalEarned": 1000,
+					"totalSpent":  500,
+				},
+				"team": map[string]any{
+					"teamId":       "team-9",
+					"monthlyLimit": 2000,
+					"monthlyUsed":  350,
+					"period":       "2026-12",
+					"account": map[string]any{
+						"accountId": "acc-team-9",
+						"balance":   5000,
+						"available": 5000,
+					},
+				},
+			})
+		case "/v1/credits/ledger":
+			recordedQueries["ledger:"+r.URL.Query().Get("scope")] = r.URL.RawQuery
+			okResp("tr-ledger", map[string]any{"items": []any{}, "nextCursor": ""})
+		case "/v1/open/capabilities":
+			recordedQueries["capabilities"] = r.URL.RawQuery
+			okResp("tr-cap", map[string]any{
+				"models": []map[string]any{{"code": "seedance-2.0", "type": "video"}},
+			})
+		case "/v1/open/estimate":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["estimate"] = body
+			okResp("tr-est", map[string]any{
+				"type":                    body["type"],
+				"model":                   body["model"],
+				"channel":                 body["channel"],
+				"estimatedCredits":        40,
+				"currentAvailableCredits": 480,
+			})
+		case "/v1/images/generations":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["image_gen"] = body
+			okResp("tr-img-gen", map[string]any{"id": "job-img-1", "status": "QUEUED"})
+		case "/v1/images/edits":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["image_edit"] = body
+			okResp("tr-img-edit", map[string]any{"id": "job-edit-1", "status": "QUEUED"})
+		case "/v1/images/outpaint":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["image_outpaint"] = body
+			okResp("tr-img-out", map[string]any{"id": "job-out-1", "status": "QUEUED"})
+		case "/v1/images/remove-background":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["image_rmbg"] = body
+			okResp("tr-img-rmbg", map[string]any{"id": "job-rmbg-1", "status": "QUEUED"})
+		case "/v1/videos/generations":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["video_gen"] = body
+			okResp("tr-vid-gen", map[string]any{"id": "job-vid-1", "status": "QUEUED"})
+		case "/v1/videos/dub/voices":
+			okResp("tr-voices", map[string]any{"voices": []map[string]any{{"voiceId": "v-01"}}})
+		case "/v1/videos/dub":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			recorded["voice_dub"] = body
+			okResp("tr-dub", map[string]any{"id": "job-dub-1", "status": "QUEUED"})
+		case "/v1/jobs/job-asset-res":
+			okResp("tr-job-res", map[string]any{
+				"id":     "job-asset-res",
+				"status": "SUCCEEDED",
+				"result": map[string]any{
+					"videoAssetId": "asset-vid-77",
+				},
+			})
+		case "/v1/assets/asset-vid-77/download":
+			okResp("tr-dl-77", map[string]any{
+				"downloadUrl": srv.URL + "/signed/asset-vid-77.mp4",
+			})
+		case "/v1/assets/asset-img-88/download":
+			okResp("tr-dl-88", map[string]any{
+				"downloadUrl": srv.URL + "/signed/asset-img-88.png",
+			})
+		case "/signed/asset-vid-77.mp4":
+			storageAuthSeen = r.Header.Get("Authorization")
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("video-asset-77-bytes"))
+		case "/signed/asset-img-88.png":
+			storageAuthSeen = r.Header.Get("Authorization")
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("image-asset-88-bytes"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, _ := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeAPIKey,
+		APIKey:   "pk_live_phase1_contract",
+	})
+
+	// 1. credits summary
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"credits", "summary"}); code != exitcode.OK {
+		t.Fatalf("credits summary failed: code=%d out=%s", code, out.String())
+	}
+	env := decodeEnvelope(t, out)
+	if env.Meta.RequestID != "tr-credits" {
+		t.Fatalf("expected traceId tr-credits in meta.requestId, got %+v", env.Meta)
+	}
+	dataMap := env.Data.(map[string]any)
+	personal := dataMap["personal"].(map[string]any)
+	if personal["accountId"] != "acc-1" || personal["available"].(float64) != 480 {
+		t.Fatalf("unexpected personal credits: %+v", personal)
+	}
+
+	// 2. credits ledger scope mapping (self -> USER, team -> TEAM) + direction
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"credits", "ledger", "--scope", "self"}); code != exitcode.OK {
+		t.Fatalf("credits ledger self failed: %d", code)
+	}
+	if !strings.Contains(recordedQueries["ledger:USER"], "scope=USER") {
+		t.Fatalf("expected scope=USER, got %q", recordedQueries["ledger:USER"])
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"credits", "ledger", "--scope", "team", "--direction", "debit", "--cursor", "c1", "--limit", "10"}); code != exitcode.OK {
+		t.Fatalf("credits ledger team failed: %d", code)
+	}
+	qTeam := recordedQueries["ledger:TEAM"]
+	if !strings.Contains(qTeam, "scope=TEAM") || !strings.Contains(qTeam, "direction=DEBIT") || !strings.Contains(qTeam, "cursor=c1") || !strings.Contains(qTeam, "limit=10") {
+		t.Fatalf("unexpected team ledger query: %q", qTeam)
+	}
+
+	// 3. estimate merges --inputs with top-level flags and maps normal/standard -> NORMAL, slow -> SLOW
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"estimate", "--type", "video", "--model", "seedance-2.0", "--channel", "slow",
+		"--resolution", "1080p", "--inputs", `{"duration":5,"aspectRatio":"9:16","count":2}`,
+	}); code != exitcode.OK {
+		t.Fatalf("estimate failed: code=%d out=%s", code, out.String())
+	}
+	est := recorded["estimate"]
+	if est["type"] != "video" || est["model"] != "seedance-2.0" || est["channel"] != "SLOW" ||
+		est["resolution"] != "1080p" || est["aspectRatio"] != "9:16" ||
+		est["durationSeconds"].(float64) != 5 || est["count"].(float64) != 2 {
+		t.Fatalf("unexpected estimate payload: %+v", est)
+	}
+
+	// Verify default channel ("normal") and alias ("standard") both map to "NORMAL".
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"estimate", "--type", "video", "--model", "seedance-2.0"}); code != exitcode.OK {
+		t.Fatalf("estimate default channel failed: code=%d out=%s", code, out.String())
+	}
+	if recorded["estimate"]["channel"] != "NORMAL" {
+		t.Fatalf("expected default estimate channel NORMAL, got %+v", recorded["estimate"]["channel"])
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"estimate", "--type", "video", "--channel", "standard"}); code != exitcode.OK {
+		t.Fatalf("estimate standard alias failed: code=%d out=%s", code, out.String())
+	}
+	if recorded["estimate"]["channel"] != "NORMAL" {
+		t.Fatalf("expected standard alias to map to NORMAL, got %+v", recorded["estimate"]["channel"])
+	}
+
+	// 4. image run / edit / outpaint / remove-bg exact DTO keys
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"image", "run", "--prompt", "amber bottle", "--model", "seedream", "--resolution", "2K",
+		"--aspect-ratio", "3:4", "--count", "2", "--ref", "a1,a2", "--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("image run failed: code=%d out=%s", code, out.String())
+	}
+	imgGen := recorded["image_gen"]
+	if imgGen["resolution"] != "2K" || imgGen["n"].(float64) != 2 || len(imgGen["referenceAssetIds"].([]any)) != 2 {
+		t.Fatalf("unexpected image run payload: %+v", imgGen)
+	}
+
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"image", "edit", "--source", "src-1", "--mask", "mask-1", "--prompt", "warm studio",
+		"--model", "edit-v1", "--resolution", "2K", "--aspect-ratio", "1:1", "--count", "3", "--ref", "ref-1", "--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("image edit failed: code=%d out=%s", code, out.String())
+	}
+	imgEdit := recorded["image_edit"]
+	if imgEdit["sourceAssetId"] != "src-1" || imgEdit["maskAssetId"] != "mask-1" || imgEdit["n"].(float64) != 3 || imgEdit["resolution"] != "2K" {
+		t.Fatalf("unexpected image edit payload: %+v", imgEdit)
+	}
+
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"image", "outpaint", "--source", "src-2", "--aspect-ratio", "16:9", "--direction", "horizontal", "--resolution", "1K", "--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("image outpaint failed: code=%d out=%s", code, out.String())
+	}
+	imgOut := recorded["image_outpaint"]
+	if imgOut["sourceAssetId"] != "src-2" || imgOut["direction"] != "horizontal" || imgOut["n"].(float64) != 1 {
+		t.Fatalf("unexpected image outpaint payload: %+v", imgOut)
+	}
+
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"image", "remove-bg", "--source", "src-3", "--no-wait"}); code != exitcode.OK {
+		t.Fatalf("image remove-bg failed: code=%d out=%s", code, out.String())
+	}
+	if recorded["image_rmbg"]["assetId"] != "src-3" {
+		t.Fatalf("unexpected remove-bg payload: %+v", recorded["image_rmbg"])
+	}
+
+	// 5. video run exact DTO keys + channel normalization (standard/normal -> NORMAL, slow -> SLOW) + resolution
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"video", "run", "--model", "seedance-2.0", "--prompt", "orbit shot",
+		"--duration", "10", "--aspect-ratio", "16:9", "--resolution", "1080p",
+		"--channel", "slow", "--first-frame", "ff-1", "--last-frame", "lf-2", "--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("video run failed: code=%d out=%s", code, out.String())
+	}
+	vid := recorded["video_gen"]
+	if vid["durationSeconds"].(float64) != 10 || vid["channel"] != "SLOW" || vid["resolution"] != "1080p" ||
+		vid["firstFrameAssetId"] != "ff-1" || vid["lastFrameAssetId"] != "lf-2" {
+		t.Fatalf("unexpected video run payload: %+v", vid)
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"video", "run", "--prompt", "normal shot", "--channel", "standard", "--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("video run standard alias failed: code=%d out=%s", code, out.String())
+	}
+	if recorded["video_gen"]["channel"] != "NORMAL" {
+		t.Fatalf("expected standard channel alias to map to NORMAL, got %+v", recorded["video_gen"]["channel"])
+	}
+
+	// 6. voice list & voice dub
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"voice", "list"}); code != exitcode.OK {
+		t.Fatalf("voice list failed: code=%d out=%s", code, out.String())
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"voice", "dub", "--video", "vid-99", "--voice-id", "v-01", "--text", "hello", "--no-wait"}); code != exitcode.OK {
+		t.Fatalf("voice dub failed: code=%d out=%s", code, out.String())
+	}
+	if recorded["voice_dub"]["videoAssetId"] != "vid-99" || recorded["voice_dub"]["voiceId"] != "v-01" {
+		t.Fatalf("unexpected voice dub payload: %+v", recorded["voice_dub"])
+	}
+
+	// 7. job download auto-resolves assetId from job.result -> /v1/assets/{id}/download (without leaking Auth)
+	out.Reset()
+	dstAuto := filepath.Join(t.TempDir(), "auto.mp4")
+	if code := app.Execute(context.Background(), []string{"job", "download", "job-asset-res", "--out", dstAuto}); code != exitcode.OK {
+		t.Fatalf("job download auto-resolve failed: code=%d out=%s", code, out.String())
+	}
+	if b, err := os.ReadFile(dstAuto); err != nil || string(b) != "video-asset-77-bytes" {
+		t.Fatalf("unexpected auto-downloaded bytes: %q err=%v", string(b), err)
+	}
+	if storageAuthSeen != "" {
+		t.Fatalf("must not forward PinePix Authorization to presigned asset download URL, got %q", storageAuthSeen)
+	}
+	dlEnv := decodeEnvelope(t, out)
+	if dlEnv.Data.(map[string]any)["assetId"] != "asset-vid-77" {
+		t.Fatalf("expected assetId=asset-vid-77 in download result, got %+v", dlEnv.Data)
+	}
+
+	// 8. job download with explicit --asset-id
+	out.Reset()
+	dstExplicit := filepath.Join(t.TempDir(), "explicit.png")
+	if code := app.Execute(context.Background(), []string{"job", "download", "job-asset-res", "--asset-id", "asset-img-88", "--out", dstExplicit}); code != exitcode.OK {
+		t.Fatalf("job download --asset-id failed: code=%d out=%s", code, out.String())
+	}
+	if b, err := os.ReadFile(dstExplicit); err != nil || string(b) != "image-asset-88-bytes" {
+		t.Fatalf("unexpected explicit-downloaded bytes: %q err=%v", string(b), err)
 	}
 }

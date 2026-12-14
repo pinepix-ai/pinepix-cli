@@ -3,27 +3,34 @@
 ## Image & Video Generation (With Local References)
 
 ```bash
-# 1. Stage local reference files
-pinepix media stage ./product.png ./style-ref.jpg --output json --jq '.data.staged[].stagingId'
+# 1. Two-step stage local reference files (stage -> presigned PUT -> confirm -> real assetId)
+pinepix media stage ./product.png ./style-ref.jpg --output json --jq '.data.staged[].assetId'
 
-# 2. Estimate (compare standard vs slow channel)
-pinepix estimate --type video --model seedance-2.0 --channel slow --inputs '{"duration":5,"aspectRatio":"9:16"}' --output json
+# 2. Estimate (compare normal vs slow channel; --channel standard aliases normal)
+pinepix estimate --type video --model seedance-2.0 --channel slow --resolution 1080p --duration 5 --aspect-ratio 9:16 --output json
 
 # 3. Submit without blocking long shell timeouts
 pinepix video run \
   --prompt "Smooth macro orbit around amber glass bottle under warm studio rim light" \
+  --resolution 1080p \
   --channel slow \
-  --first-frame stg_abc123 \
+  --first-frame 190000000000000001 \
   --credit-ceiling 80 \
   --no-wait \
   --output json
 
 # 4. Watch until completion (resume with same jobId on exit 20)
-pinepix job watch job_xyz789 --timeout 10m --output json
+pinepix job watch 190000000000000999 --timeout 10m --output json
 
-# 5. Atomic download with non-empty SHA-256 verification
-pinepix job download job_xyz789 --out ./out/clip-01.mp4 --output json
+# 5. Atomic download with non-empty SHA-256 verification (pass --asset-id for multi-asset jobs)
+pinepix job download 190000000000000999 --out ./out/clip-01.mp4 --output json
 ```
+
+## Image Generation, Editing & Dubbing
+
+- **Image generation**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --count 2 --ref <assetId> --output json`
+- **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
+- **Voice dubbing**: list voices via `pinepix voice list --output json`, then submit with `pinepix voice dub --video <videoAssetId> --voice-id <id> --text "..." --no-wait --output json` (`voice tts` remains available as a compatibility alias).
 
 ## E-Commerce Vertical Workflows
 

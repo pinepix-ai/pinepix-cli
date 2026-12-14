@@ -15,7 +15,7 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 )
 
-// StageSource stages either a remote URL or a local file via /v1/open/assets/stage.
+// StageSource stages either a remote URL or a local file via the two-step staging API.
 func (c *Client) StageSource(ctx context.Context, source string, dryRun bool) (*StagedAssetResult, *ResponseMeta, error) {
 	trimmed := strings.TrimSpace(source)
 	if trimmed == "" {
@@ -26,6 +26,7 @@ func (c *Client) StageSource(ctx context.Context, source string, dryRun bool) (*
 		if dryRun {
 			return &StagedAssetResult{
 				StagingID: "dry-run-staging",
+				AssetID:   "dry-run-staging",
 				Source:    trimmed,
 			}, &ResponseMeta{}, nil
 		}
@@ -36,9 +37,16 @@ func (c *Client) StageSource(ctx context.Context, source string, dryRun bool) (*
 		if err != nil {
 			return nil, meta, err
 		}
+		id := ticket.StagingID
+		if id == "" {
+			id = ticket.StorageKey
+		}
 		return &StagedAssetResult{
-			StagingID:   ticket.StagingID,
+			StagingID:   id,
+			AssetID:     id,
+			StorageKey:  ticket.StorageKey,
 			Source:      trimmed,
+			MimeType:    ticket.ContentType,
 			ContentType: ticket.ContentType,
 			AssetURL:    ticket.AssetURL,
 			Metadata:    ticket.Metadata,
@@ -64,43 +72,118 @@ func (c *Client) stageLocalFile(ctx context.Context, filePath string, dryRun boo
 	if err != nil {
 		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "FILE_READ_ERROR", fmt.Sprintf("failed reading %q", filePath), err)
 	}
+	kind, err := inferAssetKind(contentType)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	if dryRun {
 		return &StagedAssetResult{
 			StagingID:   "dry-run-staging",
+			AssetID:     "dry-run-staging",
+			Kind:        kind,
 			Source:      filePath,
+			MimeType:    contentType,
 			ContentType: contentType,
 			SizeBytes:   info.Size(),
 			SHA256:      digest,
 		}, &ResponseMeta{}, nil
 	}
 
+	fileName := filepath.Base(filePath)
 	var ticket StageAssetTicket
-	meta, err := c.DoJSON(ctx, http.MethodPost, "/v1/open/assets/stage", StageAssetRequest{
-		Filename:    filepath.Base(filePath),
-		ContentType: contentType,
-		SizeBytes:   info.Size(),
-		SHA256:      digest,
+	stageMeta, err := c.DoJSON(ctx, http.MethodPost, "/v1/open/assets/stage", StageAssetRequest{
+		Kind:     kind,
+		FileName: fileName,
+		MimeType: contentType,
+		ByteSize: info.Size(),
 	}, &ticket, nil)
 	if err != nil {
-		return nil, meta, err
+		return nil, stageMeta, err
+	}
+	if ticket.MaxBytes > 0 && info.Size() > ticket.MaxBytes {
+		return nil, stageMeta, exitcode.InvalidArg(fmt.Sprintf("file %q (%d bytes) exceeds server maxBytes limit (%d bytes)", filePath, info.Size(), ticket.MaxBytes))
 	}
 
 	if ticket.UploadURL != "" {
 		if err := c.uploadPresigned(ctx, filePath, info.Size(), contentType, ticket); err != nil {
-			return nil, meta, err
+			return nil, stageMeta, err
 		}
 	}
 
+	if ticket.StorageKey == "" {
+		// Backward-compatible fallback when a server directly returned stagingId without confirm step.
+		id := ticket.StagingID
+		return &StagedAssetResult{
+			StagingID:   id,
+			AssetID:     id,
+			Kind:        kind,
+			Source:      filePath,
+			MimeType:    contentType,
+			ContentType: contentType,
+			SizeBytes:   info.Size(),
+			SHA256:      digest,
+			AssetURL:    ticket.AssetURL,
+			Metadata:    ticket.Metadata,
+		}, stageMeta, nil
+	}
+
+	var asset AssetView
+	confirmMeta, err := c.DoJSON(ctx, http.MethodPost, "/v1/open/assets/stage/confirm", StageAssetConfirmRequest{
+		Kind:       kind,
+		StorageKey: ticket.StorageKey,
+		MimeType:   contentType,
+		ByteSize:   info.Size(),
+		SHA256:     digest,
+		Title:      fileName,
+	}, &asset, nil)
+	if err != nil {
+		return nil, confirmMeta, err
+	}
+
+	resMeta := confirmMeta
+	if resMeta == nil || resMeta.RequestID == "" {
+		resMeta = stageMeta
+	}
+	mimeType := asset.MimeType
+	if mimeType == "" {
+		mimeType = contentType
+	}
+	assetURL := asset.URL
+	if assetURL == "" {
+		assetURL = ticket.AssetURL
+	}
+
 	return &StagedAssetResult{
-		StagingID:   ticket.StagingID,
+		StagingID:   asset.ID,
+		AssetID:     asset.ID,
+		Kind:        kind,
+		StorageKey:  ticket.StorageKey,
 		Source:      filePath,
-		ContentType: contentType,
+		MimeType:    mimeType,
+		ContentType: mimeType,
 		SizeBytes:   info.Size(),
 		SHA256:      digest,
-		AssetURL:    ticket.AssetURL,
+		AssetURL:    assetURL,
+		Width:       asset.Width,
+		Height:      asset.Height,
+		DurationMs:  asset.DurationMs,
 		Metadata:    ticket.Metadata,
-	}, meta, nil
+	}, resMeta, nil
+}
+
+func inferAssetKind(mimeType string) (string, error) {
+	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	switch {
+	case strings.HasPrefix(lower, "image/"):
+		return "IMAGE", nil
+	case strings.HasPrefix(lower, "video/"):
+		return "VIDEO", nil
+	case strings.HasPrefix(lower, "audio/"):
+		return "AUDIO", nil
+	default:
+		return "", exitcode.InvalidArg(fmt.Sprintf("unsupported media MIME type %q (expected image/*, video/*, or audio/*)", mimeType))
+	}
 }
 
 func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int64, contentType string, ticket StageAssetTicket) error {
@@ -123,9 +206,10 @@ func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int6
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	// Never forward PinePix Authorization headers to third-party object storage.
+	// Use a clean request without PinePix Authorization; only apply presigned headers returned by ticket.
 	for k, v := range ticket.Headers {
-		if strings.EqualFold(k, "Authorization") && !strings.Contains(strings.ToLower(ticket.UploadURL), "cos") {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v
 			continue
 		}
 		req.Header.Set(k, v)
@@ -272,18 +356,30 @@ func detectContentType(filePath string, head []byte) string {
 		return "video/quicktime"
 	case ".webm":
 		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
 	case ".mp3":
 		return "audio/mpeg"
 	case ".wav":
 		return "audio/wav"
 	case ".m4a":
 		return "audio/mp4"
+	case ".aac":
+		return "audio/aac"
+	case ".flac":
+		return "audio/flac"
+	case ".ogg":
+		return "audio/ogg"
 	case ".png":
 		return "image/png"
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
 	case ".webp":
 		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".avif":
+		return "image/avif"
 	}
 	if byExt := mime.TypeByExtension(ext); byExt != "" {
 		return byExt

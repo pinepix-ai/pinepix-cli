@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -44,25 +45,30 @@ func (a *App) newCreditsCmd() *cobra.Command {
 	summaryCmd.Flags().BoolVar(&details, "details", false, "Include detailed credit bucket breakdown")
 
 	var (
-		scope  string
-		limit  int
-		cursor string
+		scope     string
+		direction string
+		limit     int
+		cursor    string
 	)
 	ledgerCmd := &cobra.Command{
 		Use:   "ledger",
 		Short: "List recent credit consumption and recharge records",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if scope != "" && scope != "self" && scope != "team" {
-				return exitcode.InvalidArg("--scope must be self or team")
+			apiScope, err := normalizeLedgerScope(scope)
+			if err != nil {
+				return err
 			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			if scope != "" {
-				q.Set("scope", scope)
+			if apiScope != "" {
+				q.Set("scope", apiScope)
+			}
+			if dir := strings.ToUpper(strings.TrimSpace(direction)); dir != "" {
+				q.Set("direction", dir)
 			}
 			if limit > 0 {
 				q.Set("limit", strconv.Itoa(limit))
@@ -80,7 +86,8 @@ func (a *App) newCreditsCmd() *cobra.Command {
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
 		},
 	}
-	ledgerCmd.Flags().StringVar(&scope, "scope", "self", "Ledger scope: self | team")
+	ledgerCmd.Flags().StringVar(&scope, "scope", "self", "Ledger scope: self | team (maps to USER | TEAM)")
+	ledgerCmd.Flags().StringVar(&direction, "direction", "", "Filter by ledger direction")
 	ledgerCmd.Flags().IntVar(&limit, "limit", 20, "Maximum records to return")
 	ledgerCmd.Flags().StringVar(&cursor, "cursor", "", "Pagination cursor")
 
@@ -119,7 +126,7 @@ func (a *App) newModelCmd() *cobra.Command {
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
 		},
 	}
-	listCmd.Flags().StringVar(&modelType, "type", "", "Filter by capability type: image | video | audio | remake | translate")
+	listCmd.Flags().StringVar(&modelType, "type", "", "Filter by capability type: image | video | audio")
 
 	skillCmd := &cobra.Command{
 		Use:   "skill <model-key>",
@@ -146,4 +153,17 @@ func (a *App) newModelCmd() *cobra.Command {
 
 	cmd.AddCommand(listCmd, skillCmd)
 	return cmd
+}
+
+func normalizeLedgerScope(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case "self", "user":
+		return "USER", nil
+	case "team":
+		return "TEAM", nil
+	default:
+		return "", exitcode.InvalidArg("--scope must be self or team")
+	}
 }
