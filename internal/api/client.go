@@ -1,0 +1,405 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/pinepix-ai/pinepix-cli/internal/auth"
+	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
+	"github.com/pinepix-ai/pinepix-cli/internal/version"
+)
+
+const (
+	HeaderRequestID      = "X-Request-Id"
+	HeaderIdempotencyKey = "Idempotency-Key"
+	HeaderCreditCeiling  = "X-Credit-Ceiling"
+	HeaderDryRun         = "X-Dry-Run"
+	HeaderClientChannel  = "X-Client-Channel"
+	HeaderHostPlatform   = "X-Agent-Host"
+)
+
+type AuthProvider func(ctx context.Context) (string, error)
+type UnauthorizedRefresher func(ctx context.Context) (newToken string, refreshed bool, err error)
+
+type Client struct {
+	BaseURL        string
+	HTTPClient     *http.Client
+	UploadClient   *http.Client
+	UserAgent      string
+	HostPlatform   string
+	AuthProvider   AuthProvider
+	OnUnauthorized UnauthorizedRefresher
+}
+
+type RequestOptions struct {
+	Query          url.Values
+	IdempotencyKey string
+	CreditCeiling  *int64
+	DryRun         bool
+	SkipAuth       bool
+	RequestID      string
+}
+
+type ResponseMeta struct {
+	StatusCode int
+	RequestID  string
+}
+
+func NewClient(baseURL string) *Client {
+	ua := fmt.Sprintf("pinepix-cli/%s (%s/%s)", version.Version, runtime.GOOS, runtime.GOARCH)
+	return &Client{
+		BaseURL:      strings.TrimRight(baseURL, "/"),
+		HTTPClient:   &http.Client{Timeout: 30 * time.Second},
+		UploadClient: &http.Client{Timeout: 10 * time.Minute},
+		UserAgent:    ua,
+		HostPlatform: auth.DetectHostPlatform(),
+	}
+}
+
+func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, out any, opts *RequestOptions) (*ResponseMeta, error) {
+	if opts == nil {
+		opts = &RequestOptions{}
+	}
+	var payload []byte
+	if reqBody != nil {
+		var err error
+		payload, err = json.Marshal(reqBody)
+		if err != nil {
+			return nil, exitcode.Wrap(exitcode.InvalidArgs, "REQUEST_ENCODE_ERROR", "failed to encode request payload", err)
+		}
+	}
+
+	reqID := opts.RequestID
+	if reqID == "" {
+		reqID = "req-" + uuid.NewString()
+	}
+
+	var token string
+	if !opts.SkipAuth && c.AuthProvider != nil {
+		var err error
+		token, err = c.AuthProvider(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	resp, bodyBytes, err := c.sendOnce(ctx, method, path, payload, token, reqID, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	// Retry once on HTTP 401 when a refresh handler can mint a new access token.
+	if resp.StatusCode == http.StatusUnauthorized && !opts.SkipAuth && c.OnUnauthorized != nil {
+		newToken, refreshed, refreshErr := c.OnUnauthorized(ctx)
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		if refreshed && newToken != "" {
+			resp, bodyBytes, err = c.sendOnce(ctx, method, path, payload, newToken, reqID, opts)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	serverReqID := resp.Header.Get(HeaderRequestID)
+	if serverReqID == "" {
+		serverReqID = reqID
+	}
+	meta := &ResponseMeta{
+		StatusCode: resp.StatusCode,
+		RequestID:  serverReqID,
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return meta, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID, opts.IdempotencyKey)
+	}
+
+	if out != nil && len(bytes.TrimSpace(bodyBytes)) > 0 {
+		if err := decodeSuccessPayload(bodyBytes, out); err != nil {
+			return meta, exitcode.Wrap(exitcode.GeneralError, "RESPONSE_DECODE_ERROR", "failed to decode server response", err)
+		}
+	}
+	return meta, nil
+}
+
+func (c *Client) sendOnce(
+	ctx context.Context,
+	method, path string,
+	payload []byte,
+	bearerToken, reqID string,
+	opts *RequestOptions,
+) (*http.Response, []byte, error) {
+	fullURL, err := c.buildURL(path, opts.Query)
+	if err != nil {
+		return nil, nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "invalid API endpoint URL", err)
+	}
+
+	var bodyReader io.Reader
+	if payload != nil {
+		bodyReader = bytes.NewReader(payload)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
+	if err != nil {
+		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "REQUEST_BUILD_ERROR", "failed to build HTTP request", err)
+	}
+
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	req.Header.Set(HeaderRequestID, reqID)
+	req.Header.Set(HeaderClientChannel, "CLI")
+	if c.HostPlatform != "" {
+		req.Header.Set(HeaderHostPlatform, c.HostPlatform)
+	}
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	if opts.IdempotencyKey != "" {
+		req.Header.Set(HeaderIdempotencyKey, opts.IdempotencyKey)
+	}
+	if opts.CreditCeiling != nil {
+		req.Header.Set(HeaderCreditCeiling, strconv.FormatInt(*opts.CreditCeiling, 10))
+	}
+	if opts.DryRun {
+		req.Header.Set(HeaderDryRun, "true")
+	}
+
+	httpClient := c.HTTPClient
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, nil, exitcode.TimeoutError("REQUEST_TIMEOUT", fmt.Sprintf("request timed out: %v", err), nil)
+		}
+		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "NETWORK_ERROR", fmt.Sprintf("request failed: %v", err), err)
+	}
+	defer resp.Body.Close()
+
+	// Cap error/JSON response body read at 16 MiB to guard memory.
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "RESPONSE_READ_ERROR", "failed to read response body", err)
+	}
+	return resp, bodyBytes, nil
+}
+
+func (c *Client) buildURL(path string, query url.Values) (string, error) {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		u, err := url.Parse(path)
+		if err != nil {
+			return "", err
+		}
+		if len(query) > 0 {
+			q := u.Query()
+			for k, vals := range query {
+				for _, v := range vals {
+					q.Add(k, v)
+				}
+			}
+			u.RawQuery = q.Encode()
+		}
+		return u.String(), nil
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	u, err := url.Parse(c.BaseURL + path)
+	if err != nil {
+		return "", err
+	}
+	if len(query) > 0 {
+		q := u.Query()
+		for k, vals := range query {
+			for _, v := range vals {
+				q.Add(k, v)
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	return u.String(), nil
+}
+
+type apiErrorEnvelope struct {
+	Code      string         `json:"code"`
+	Error     string         `json:"error"`
+	Message   string         `json:"message"`
+	ErrorDesc string         `json:"error_description"`
+	RequestID string         `json:"requestId"`
+	Details   map[string]any `json:"details"`
+	Data      map[string]any `json:"data"`
+}
+
+func decodeSuccessPayload(body []byte, out any) error {
+	// Support both direct JSON objects and standard {"data": ...} wrappers.
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(body, &probe); err == nil {
+		if rawData, hasData := probe["data"]; hasData && len(rawData) > 0 && string(rawData) != "null" {
+			// Only unwrap when the outer object looks like a response wrapper.
+			if _, hasCode := probe["code"]; hasCode {
+				return json.Unmarshal(rawData, out)
+			}
+			if _, hasOK := probe["ok"]; hasOK {
+				return json.Unmarshal(rawData, out)
+			}
+		}
+	}
+	return json.Unmarshal(body, out)
+}
+
+func mapHTTPError(status int, body []byte, requestID, idempotencyKey string) error {
+	var parsed apiErrorEnvelope
+	_ = json.Unmarshal(body, &parsed)
+
+	if parsed.RequestID != "" {
+		requestID = parsed.RequestID
+	}
+
+	errCode := strings.ToUpper(strings.TrimSpace(parsed.Code))
+	if errCode == "" {
+		errCode = strings.ToUpper(strings.TrimSpace(parsed.Error))
+	}
+	msg := strings.TrimSpace(parsed.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(parsed.ErrorDesc)
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("server returned HTTP %d", status)
+	}
+
+	details := parsed.Details
+	if details == nil && len(parsed.Data) > 0 {
+		details = parsed.Data
+	}
+	if idempotencyKey != "" {
+		if details == nil {
+			details = make(map[string]any)
+		}
+		if _, exists := details["idempotencyKey"]; !exists {
+			details["idempotencyKey"] = idempotencyKey
+		}
+	}
+
+	switch errCode {
+	case "CREDIT_APPROVAL_REQUIRED", "CONFIRMATION_REQUIRED":
+		return exitcode.ConfirmationError(errCode, msg, details, requestID)
+	case "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_UPGRADE_REQUIRED", "POLICY_BLOCKED", "FORBIDDEN":
+		return exitcode.PolicyError(errCode, msg, details, requestID)
+	case "AUTH_REQUIRED", "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REVOKED", "INVALID_API_KEY", "DEVICE_CODE_EXPIRED", "DEVICE_AUTHORIZATION_DENIED":
+		return exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID)
+	case "INVALID_ARGUMENT", "VALIDATION_ERROR", "BAD_REQUEST":
+		return exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID)
+	}
+
+	switch status {
+	case http.StatusUnauthorized:
+		if errCode == "" {
+			errCode = "AUTH_REQUIRED"
+		}
+		return exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID)
+	case http.StatusPaymentRequired, http.StatusForbidden:
+		if errCode == "" {
+			errCode = "POLICY_BLOCKED"
+		}
+		return exitcode.PolicyError(errCode, msg, details, requestID)
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		if errCode == "" {
+			errCode = "INVALID_ARGUMENT"
+		}
+		return exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID)
+	default:
+		if errCode == "" {
+			errCode = fmt.Sprintf("HTTP_%d", status)
+		}
+		return exitcode.WithDetails(exitcode.GeneralError, errCode, msg, details, requestID)
+	}
+}
+
+// StartDeviceAuth initiates RFC 8628 device authorization.
+func (c *Client) StartDeviceAuth(ctx context.Context, req auth.DeviceCodeRequest) (*auth.DeviceCodeResponse, *ResponseMeta, error) {
+	var resp auth.DeviceCodeResponse
+	meta, err := c.DoJSON(ctx, http.MethodPost, "/v1/auth/device/code", req, &resp, &RequestOptions{SkipAuth: true})
+	if err != nil {
+		return nil, meta, err
+	}
+	return &resp, meta, nil
+}
+
+// PollDeviceToken polls RFC 8628 device token endpoint and preserves pending/slow_down states.
+func (c *Client) PollDeviceToken(ctx context.Context, deviceCode string) (*auth.DeviceTokenResponse, error) {
+	payload, err := json.Marshal(map[string]string{"deviceCode": deviceCode})
+	if err != nil {
+		return nil, err
+	}
+	reqID := "req-" + uuid.NewString()
+	resp, bodyBytes, err := c.sendOnce(ctx, http.MethodPost, "/v1/auth/device/token", payload, "", reqID, &RequestOptions{SkipAuth: true})
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var tok auth.DeviceTokenResponse
+		if err := decodeSuccessPayload(bodyBytes, &tok); err != nil {
+			return nil, exitcode.Wrap(exitcode.GeneralError, "RESPONSE_DECODE_ERROR", "failed to decode device token response", err)
+		}
+		return &tok, nil
+	}
+
+	var parsed apiErrorEnvelope
+	_ = json.Unmarshal(bodyBytes, &parsed)
+	code := strings.ToLower(strings.TrimSpace(parsed.Error))
+	if code == "" {
+		code = strings.ToLower(strings.TrimSpace(parsed.Code))
+	}
+	msg := strings.TrimSpace(parsed.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(parsed.ErrorDesc)
+	}
+
+	switch code {
+	case "authorization_pending", "device_authorization_pending":
+		return nil, &auth.DevicePollError{Code: "authorization_pending", Message: msg}
+	case "slow_down":
+		return nil, &auth.DevicePollError{Code: "slow_down", Message: msg}
+	case "expired_token", "device_code_expired":
+		return nil, &auth.DevicePollError{Code: "expired_token", Message: msg}
+	case "access_denied", "device_authorization_denied":
+		return nil, &auth.DevicePollError{Code: "access_denied", Message: msg}
+	default:
+		serverReqID := resp.Header.Get(HeaderRequestID)
+		if serverReqID == "" {
+			serverReqID = reqID
+		}
+		return nil, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID, "")
+	}
+}
+
+// RefreshToken exchanges a refresh token for a fresh CLI access token.
+func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*auth.DeviceTokenResponse, error) {
+	var resp auth.DeviceTokenResponse
+	_, err := c.DoJSON(ctx, http.MethodPost, "/v1/auth/device/refresh", map[string]string{
+		"refreshToken": refreshToken,
+	}, &resp, &RequestOptions{SkipAuth: true})
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}

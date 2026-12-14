@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
+	"github.com/pinepix-ai/pinepix-cli/internal/output"
+)
+
+func (a *App) NewRootCmd() *cobra.Command {
+	a.flags = GlobalFlags{Output: string(output.FormatJSON)}
+
+	root := &cobra.Command{
+		Use:           "pinepix",
+		Short:         "PinePix Agent-First CLI for AI media generation and vertical creative workflows",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			a.flags.HasCeiling = cmd.Flags().Changed("credit-ceiling")
+			if a.flags.HasCeiling && a.flags.CreditCeiling < 0 {
+				return exitcode.InvalidArg("--credit-ceiling must be >= 0")
+			}
+			if _, err := output.ParseFormat(a.flags.Output); err != nil {
+				return err
+			}
+			return nil
+		},
+	}
+
+	pf := root.PersistentFlags()
+	pf.StringVarP(&a.flags.Output, "output", "o", string(output.FormatJSON), "Output format: json | pretty")
+	pf.StringVar(&a.flags.JQ, "jq", "", "Filter JSON output using a gojq expression")
+	pf.BoolVar(&a.flags.DryRun, "dry-run", false, "Validate inputs without mutating remote state or spending credits")
+	pf.StringVar(&a.flags.Profile, "profile", "", "Override active profile name")
+	pf.StringVar(&a.flags.BaseURL, "base-url", "", "Override PinePix API base URL")
+	pf.Int64Var(&a.flags.CreditCeiling, "credit-ceiling", 0, "Maximum approved credits for billable commands (X-Credit-Ceiling)")
+	pf.StringVar(&a.flags.IdempotencyKey, "idempotency-key", "", "Explicit idempotency key for safe retries and exit-10 resumption")
+
+	root.SetIn(a.In)
+	root.SetOut(a.Out)
+	root.SetErr(a.ErrOut)
+
+	// Register command tree aligned with Issue #460.
+	root.AddCommand(
+		a.newVersionCmd(),
+		a.newBriefingCmd(),
+		a.newSchemaCmd(),
+		a.newAuthCmd(),
+		a.newCreditsCmd(),
+		a.newModelCmd(),
+		a.newMediaCmd(),
+		a.newEstimateCmd(),
+		a.newImageCmd(),
+		a.newVideoCmd(),
+		a.newVoiceCmd(),
+		a.newJobCmd(),
+		a.newRemakeCmd(),
+		a.newTranslateCmd(),
+		a.newPDPCmd(),
+		a.newCanvasCmd(),
+		a.newDramaCmd(),
+	)
+
+	// Wrap flag parsing errors as semantic exit code 2.
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_FLAG", err.Error(), err)
+	})
+
+	return root
+}
+
+// Execute runs the CLI with args and returns the semantic exit code.
+func (a *App) Execute(ctx context.Context, args []string) int {
+	root := a.NewRootCmd()
+	root.SetArgs(args)
+
+	cmd, err := root.ExecuteContextC(ctx)
+	if err == nil {
+		return exitcode.OK
+	}
+
+	// Normalize Cobra argument/unknown-command errors to exit code 2.
+	var ce *exitcode.CodedError
+	if !errors.As(err, &ce) && isCobraUsageError(err) {
+		err = exitcode.Wrap(exitcode.InvalidArgs, "INVALID_ARGUMENT", err.Error(), err)
+	}
+
+	format, parseErr := output.ParseFormat(a.flags.Output)
+	if parseErr != nil {
+		format = output.FormatJSON
+	}
+	w := &output.Writer{
+		Out:    a.Out,
+		ErrOut: a.ErrOut,
+		Format: format,
+	}
+	cmdPath := "pinepix"
+	if cmd != nil {
+		cmdPath = cmd.CommandPath()
+	}
+	_ = w.WriteError(err, &output.Meta{
+		Profile: a.flags.Profile,
+		Command: cmdPath,
+		DryRun:  a.flags.DryRun,
+	})
+	return exitcode.CodeOf(err)
+}
+
+func isCobraUsageError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	patterns := []string{
+		"unknown command",
+		"unknown flag",
+		"unknown shorthand flag",
+		"required flag(s)",
+		"accepts ",
+		"requires at least",
+		"requires at most",
+		"invalid argument",
+		"flag needs an argument",
+	}
+	for _, p := range patterns {
+		if strings.Contains(msg, p) {
+			return true
+		}
+	}
+	return false
+}

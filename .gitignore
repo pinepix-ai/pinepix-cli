@@ -1,0 +1,21 @@
+# Build outputs
+/bin/
+/dist/
+/pinepix
+/pinepix.exe
+
+# Test & coverage artifacts
+coverage.out
+coverage.html
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local env & scratch
+.env
+.env.*
+.worktrees/

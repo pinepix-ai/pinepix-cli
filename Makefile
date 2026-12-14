@@ -1,0 +1,35 @@
+BINARY := pinepix
+PKG := ./cmd/pinepix
+VERSION ?= dev
+COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+BUILD_DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
+LDFLAGS := -s -w -X github.com/pinepix-ai/pinepix-cli/internal/version.Version=$(VERSION) -X github.com/pinepix-ai/pinepix-cli/internal/version.Commit=$(COMMIT) -X github.com/pinepix-ai/pinepix-cli/internal/version.BuildDate=$(BUILD_DATE)
+
+.PHONY: build test vet fmt lint cross-check clean
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY) $(PKG)
+
+test:
+	go test -race -count=1 ./...
+
+vet:
+	go vet ./...
+
+fmt:
+	gofmt -s -w .
+
+lint: vet
+	@test -z "$$(gofmt -l .)" || (echo "Unformatted Go files:" && gofmt -l . && exit 1)
+	@command -v shellcheck >/dev/null 2>&1 && shellcheck scripts/install.sh || true
+
+cross-check:
+	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -o /dev/null $(PKG)
+	CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -o /dev/null $(PKG)
+	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -o /dev/null $(PKG)
+	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -o /dev/null $(PKG)
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o /dev/null $(PKG)
+	CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -o /dev/null $(PKG)
+
+clean:
+	rm -rf bin dist coverage.out coverage.html

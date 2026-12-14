@@ -1,0 +1,44 @@
+# PinePix Auth & Safety Reference
+
+## OAuth 2.0 Device Flow (Default)
+
+Use Device Flow in interactive desktop hosts (Claude Code, Codex, WorkBuddy, Cursor, OpenCode) and remote sandboxes:
+
+```bash
+# 1. Start device authorization (add --no-browser in headless environments)
+pinepix auth login --output json
+
+# 2. Share verificationUriComplete and userCode with the user, then wait:
+pinepix auth wait --device-code <deviceCode> --timeout 5m --output json
+```
+
+- If `auth wait` exits `20` (`DEVICE_AUTH_WAIT_TIMEOUT`), resume with the **same** `--device-code`. Do not poll `auth account` in a loop.
+- If `auth wait` exits `11` (`DEVICE_CODE_EXPIRED` or `DEVICE_AUTHORIZATION_DENIED`), run `pinepix auth login` again.
+- Credentials are stored in the OS keychain (`go-keyring`) and never written to project files or config JSON.
+
+## Scoped API Key (CI / Headless Automation)
+
+When Device Flow is unavailable, read the key from `PINEPIX_API_KEY` or `stdin`:
+
+```bash
+pinepix auth set-key --from-env --output json
+# or
+printf '%s' "$PINEPIX_API_KEY" | pinepix auth set-key --output json
+```
+
+Never pass raw API keys on the command line or log them.
+
+## Server-Enforced Credit Ceiling (Exit Code 10)
+
+All billable `POST` commands support `--credit-ceiling <n>` (`X-Credit-Ceiling`) and `--idempotency-key <key>` (`Idempotency-Key`):
+
+1. If a request exceeds the server's auto-approval threshold or the supplied ceiling, the backend rejects without holding credits or enqueuing work and the CLI exits `10`.
+2. Show the user `error.details.estimatedCredits`, `error.details.minimumCreditCeiling`, and `error.details.currentAvailableCredits`.
+3. Once the user approves, rerun the exact command with `--credit-ceiling <approved>` and `--idempotency-key <returned-key>`.
+
+## Multi-Profile Isolation
+
+- List profiles: `pinepix auth list --output json`
+- Switch active profile: `pinepix auth use <profile> --output json`
+- One-off override: append `--profile <name>` to any command
+- Inspect remote workspace & team role: `pinepix auth account --output json`

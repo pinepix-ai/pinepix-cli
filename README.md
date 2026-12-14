@@ -1,0 +1,53 @@
+# pinepix-cli
+
+PinePix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（设计方案见 `pinepix-ai/pinepix-server#460`）。
+
+## 定位与核心特性
+
+- **零依赖单文件 Go 二进制**：`CGO_ENABLED=0` 静态编译，覆盖 macOS / Linux / Windows（`amd64` / `arm64`），无需 Node.js 或 Python 运行时。
+- **Agent-First 通信协议**：
+  - `--output json`（默认）严格分离通道：`stdout` 仅输出单行合法 JSON Envelope（`schemaVersion: "1"`），提示、链接与错误均输出至 `stderr`；
+  - 内置 `--jq`（`itchyny/gojq`）过滤大 JSON，保护 Agent 上下文窗口；
+  - 支持 `--dry-run`（不落库不扣费）、`--idempotency-key`（安全重试）、`--credit-ceiling`（服务端强消费上限门禁）。
+- **语义化退出码**：
+  - `0` 成功
+  - `1` 通用/未知失败（写操作禁止盲目重放，应先按 `idempotencyKey` / `jobId` 查远端状态）
+  - `2` 参数或 Schema 校验失败（可查 `pinepix schema <subcmd>`）
+  - `10` 需要人工确认（如 `CREDIT_APPROVAL_REQUIRED` 或破坏性操作）
+  - `11` 需要登录或凭证失效
+  - `13` 策略、权限、会员档位或余额不足阻断（不重试）
+  - `20` 异步轮询超时（保留 `jobId` / `deviceCode` 续查，禁止重提）
+- **安全凭据治理**：
+  - 主通道采用 **OAuth 2.0 Device Flow（RFC 8628）**（`auth login` + `auth wait --device-code`），凭据仅存于系统钥匙串（`go-keyring`）；
+  - 兜底支持 **Scoped API Key**（`PINEPIX_API_KEY` 或 `pinepix auth set-key` 通过 stdin 读入），绝不写入工作区或日志。
+- **多宿主 Skill 分发**：内置 `skills/pinepix/` 开放标准 Skill，安装脚本自动探测并软链至 `~/.agents/skills/`、`~/.codex/skills/`、`~/.claude/skills/`、`~/.workbuddy/skills/`，支持 `--no-skills`。
+
+## 快速开发
+
+```bash
+make test         # 运行全量单测（含 -race）
+make lint         # go vet + gofmt + shellcheck
+make build        # 构建 ./bin/pinepix
+make cross-check  # 校验 6 端 CGO_ENABLED=0 静态交叉编译
+```
+
+## 命令树总览
+
+```text
+pinepix
+├── version / briefing / schema [command...]
+├── auth      login | wait | set-key | list | use | rename | logout | account
+├── credits   summary | ledger
+├── model     list | skill
+├── media     stage
+├── estimate
+├── image     run | edit | outpaint | remove-bg
+├── video     run
+├── voice     list | tts
+├── job       list | get | watch | cancel | download
+├── remake    run | status
+├── translate run | status
+├── pdp       plan | generate
+├── canvas    list | create | get | sync
+└── drama     init | push | diff | shots | compose
+```

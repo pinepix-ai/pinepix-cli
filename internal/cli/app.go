@@ -1,0 +1,252 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/pinepix-ai/pinepix-cli/internal/api"
+	"github.com/pinepix-ai/pinepix-cli/internal/auth"
+	"github.com/pinepix-ai/pinepix-cli/internal/config"
+	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
+	"github.com/pinepix-ai/pinepix-cli/internal/output"
+)
+
+type GlobalFlags struct {
+	Output         string
+	JQ             string
+	DryRun         bool
+	Profile        string
+	BaseURL        string
+	CreditCeiling  int64
+	HasCeiling     bool
+	IdempotencyKey string
+}
+
+type App struct {
+	In          io.Reader
+	Out         io.Writer
+	ErrOut      io.Writer
+	ConfigStore *config.Store
+	CredStore   auth.CredentialStore
+	Clock       auth.Clock
+	Sleeper     auth.Sleeper
+	Browser     auth.BrowserOpener
+	HTTPClient  *http.Client
+	Getenv      func(string) string
+
+	flags GlobalFlags
+}
+
+func NewDefaultApp() (*App, error) {
+	cfgStore, err := config.NewStore("")
+	if err != nil {
+		return nil, err
+	}
+	return &App{
+		In:          os.Stdin,
+		Out:         os.Stdout,
+		ErrOut:      os.Stderr,
+		ConfigStore: cfgStore,
+		CredStore:   auth.NewKeyringStore(),
+		Clock:       auth.RealClock{},
+		Sleeper:     auth.RealSleeper{},
+		Browser:     auth.OSBrowserOpener{},
+		Getenv:      os.Getenv,
+	}, nil
+}
+
+func (a *App) getenv(key string) string {
+	if a.Getenv != nil {
+		return a.Getenv(key)
+	}
+	return os.Getenv(key)
+}
+
+func (a *App) clock() auth.Clock {
+	if a.Clock != nil {
+		return a.Clock
+	}
+	return auth.RealClock{}
+}
+
+func (a *App) sleeper() auth.Sleeper {
+	if a.Sleeper != nil {
+		return a.Sleeper
+	}
+	return auth.RealSleeper{}
+}
+
+func (a *App) browser() auth.BrowserOpener {
+	if a.Browser != nil {
+		return a.Browser
+	}
+	return auth.OSBrowserOpener{}
+}
+
+func (a *App) writer() (*output.Writer, error) {
+	format, err := output.ParseFormat(a.flags.Output)
+	if err != nil {
+		return nil, err
+	}
+	return &output.Writer{
+		Out:    a.Out,
+		ErrOut: a.ErrOut,
+		Format: format,
+		JQExpr: a.flags.JQ,
+	}, nil
+}
+
+func (a *App) loadConfig() (*config.Config, error) {
+	if a.ConfigStore == nil {
+		return config.Default(), nil
+	}
+	return a.ConfigStore.Load()
+}
+
+func (a *App) resolveProfileAndBaseURL() (string, string, *config.Config, error) {
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return "", "", nil, exitcode.Wrap(exitcode.GeneralError, "CONFIG_LOAD_ERROR", "failed loading CLI config", err)
+	}
+	profileName := strings.TrimSpace(a.flags.Profile)
+	if profileName == "" {
+		profileName = strings.TrimSpace(a.getenv(config.EnvProfile))
+	}
+	if profileName == "" {
+		profileName = cfg.ResolveProfileName("")
+	}
+
+	baseURL := strings.TrimSpace(a.flags.BaseURL)
+	if baseURL == "" {
+		baseURL = strings.TrimSpace(a.getenv(config.EnvBaseURL))
+	}
+	if baseURL == "" {
+		baseURL = cfg.ResolveBaseURL("", profileName)
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	return profileName, baseURL, cfg, nil
+}
+
+func (a *App) newAPIClient() (*api.Client, string, error) {
+	profileName, baseURL, _, err := a.resolveProfileAndBaseURL()
+	if err != nil {
+		return nil, "", err
+	}
+	client := api.NewClient(baseURL)
+	client.HostPlatform = auth.DetectHostPlatformFromLookup(a.getenv)
+	if a.HTTPClient != nil {
+		client.HTTPClient = a.HTTPClient
+		client.UploadClient = a.HTTPClient
+	}
+
+	client.AuthProvider = func(ctx context.Context) (string, error) {
+		if envKey := strings.TrimSpace(a.getenv(auth.EnvAPIKey)); envKey != "" {
+			return envKey, nil
+		}
+		if envTok := strings.TrimSpace(a.getenv(auth.EnvAccessToken)); envTok != "" {
+			return envTok, nil
+		}
+		if a.CredStore == nil {
+			return "", exitcode.AuthError("AUTH_REQUIRED", "not logged in; run `pinepix auth login` or `pinepix auth set-key`")
+		}
+		creds, err := a.CredStore.Get(profileName)
+		if err != nil {
+			if errors.Is(err, auth.ErrNotFound) {
+				return "", exitcode.AuthError("AUTH_REQUIRED", "not logged in for profile "+profileName+"; run `pinepix auth login` or `pinepix auth set-key`")
+			}
+			return "", exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed reading credentials from keychain", err)
+		}
+
+		// Proactively refresh OAuth access token when expiring within 60 seconds.
+		if creds.AuthType == auth.AuthTypeOAuth && creds.IsExpired(a.clock().Now(), 60*time.Second) {
+			if creds.RefreshToken == "" {
+				return "", exitcode.AuthError("TOKEN_EXPIRED", "session expired; run `pinepix auth login`")
+			}
+			tok, refreshErr := client.RefreshToken(ctx, creds.RefreshToken)
+			if refreshErr != nil {
+				return "", exitcode.AuthError("TOKEN_EXPIRED", "failed refreshing session; run `pinepix auth login`")
+			}
+			updated := &auth.Credentials{
+				AuthType:     auth.AuthTypeOAuth,
+				AccessToken:  tok.AccessToken,
+				RefreshToken: tok.RefreshToken,
+				ExpiresAt:    a.clock().Now().Add(time.Duration(tok.ExpiresIn) * time.Second),
+				Scopes:       tok.Scopes,
+				UpdatedAt:    a.clock().Now(),
+			}
+			if updated.RefreshToken == "" {
+				updated.RefreshToken = creds.RefreshToken
+			}
+			if err := a.CredStore.Set(profileName, updated); err != nil {
+				return "", exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed saving refreshed token to keychain", err)
+			}
+			return updated.AccessToken, nil
+		}
+
+		token := creds.BearerToken()
+		if token == "" {
+			return "", exitcode.AuthError("AUTH_REQUIRED", "stored credentials are empty; run `pinepix auth login`")
+		}
+		return token, nil
+	}
+
+	client.OnUnauthorized = func(ctx context.Context) (string, bool, error) {
+		if strings.TrimSpace(a.getenv(auth.EnvAPIKey)) != "" || strings.TrimSpace(a.getenv(auth.EnvAccessToken)) != "" {
+			return "", false, nil
+		}
+		if a.CredStore == nil {
+			return "", false, nil
+		}
+		creds, err := a.CredStore.Get(profileName)
+		if err != nil || creds.AuthType != auth.AuthTypeOAuth || creds.RefreshToken == "" {
+			return "", false, nil
+		}
+		tok, err := client.RefreshToken(ctx, creds.RefreshToken)
+		if err != nil {
+			return "", false, nil
+		}
+		updated := &auth.Credentials{
+			AuthType:     auth.AuthTypeOAuth,
+			AccessToken:  tok.AccessToken,
+			RefreshToken: tok.RefreshToken,
+			ExpiresAt:    a.clock().Now().Add(time.Duration(tok.ExpiresIn) * time.Second),
+			Scopes:       tok.Scopes,
+			UpdatedAt:    a.clock().Now(),
+		}
+		if updated.RefreshToken == "" {
+			updated.RefreshToken = creds.RefreshToken
+		}
+		if err := a.CredStore.Set(profileName, updated); err != nil {
+			return "", false, exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed saving refreshed token to keychain", err)
+		}
+		return updated.AccessToken, true, nil
+	}
+
+	return client, profileName, nil
+}
+
+func (a *App) emitSuccess(command, profile, requestID string, data any) error {
+	w, err := a.writer()
+	if err != nil {
+		return err
+	}
+	return w.WriteSuccess(data, &output.Meta{
+		RequestID: requestID,
+		Profile:   profile,
+		Command:   command,
+		DryRun:    a.flags.DryRun,
+	})
+}
+
+func (a *App) creditCeilingPtr() *int64 {
+	if !a.flags.HasCeiling {
+		return nil
+	}
+	v := a.flags.CreditCeiling
+	return &v
+}
