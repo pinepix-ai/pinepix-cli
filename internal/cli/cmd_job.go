@@ -3,12 +3,16 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
@@ -145,8 +149,22 @@ func (a *App) newJobCancelCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			idemKey := strings.TrimSpace(a.flags.IdempotencyKey)
+			if idemKey == "" {
+				idemKey = "idem-" + uuid.NewString()
+			}
+			if a.flags.DryRun {
+				return a.emitSuccess(cmd.CommandPath(), profile, "", map[string]any{
+					"dryRun":         true,
+					"endpoint":       "/v1/jobs/" + url.PathEscape(jobID) + "/cancel",
+					"jobId":          jobID,
+					"idempotencyKey": idemKey,
+				})
+			}
 			var job api.Job
-			meta, err := client.DoJSON(cmd.Context(), http.MethodPost, "/v1/jobs/"+url.PathEscape(jobID)+"/cancel", nil, &job, nil)
+			meta, err := client.DoJSON(cmd.Context(), http.MethodPost, "/v1/jobs/"+url.PathEscape(jobID)+"/cancel", nil, &job, &api.RequestOptions{
+				IdempotencyKey: idemKey,
+			})
 			if err != nil {
 				return err
 			}
@@ -158,52 +176,188 @@ func (a *App) newJobCancelCmd() *cobra.Command {
 }
 
 func (a *App) newJobDownloadCmd() *cobra.Command {
-	var outPath string
+	var (
+		outPath string
+		outDir  string
+		assetID string
+		all     bool
+	)
 	cmd := &cobra.Command{
 		Use:   "download <jobId>",
-		Short: "Download a completed job's output atomically with non-empty SHA-256 verification",
+		Short: "Download a completed job's output(s) atomically with non-empty SHA-256 verification",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(outPath) == "" {
-				return exitcode.InvalidArg("--out <file-path> is required")
-			}
 			jobID := strings.TrimSpace(args[0])
+			targetAssetID := strings.TrimSpace(assetID)
+			if all {
+				if strings.TrimSpace(outDir) == "" {
+					outDir = strings.TrimSpace(outPath)
+				}
+				if outDir == "" {
+					return exitcode.InvalidArg("--out-dir (or --out <dir>) is required when using --all")
+				}
+			} else if strings.TrimSpace(outPath) == "" {
+				return exitcode.InvalidArg("--out <file-path> is required (or use --all --out-dir <dir>)")
+			}
+
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 
-			var job api.Job
-			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/jobs/"+url.PathEscape(jobID), nil, &job, nil)
-			if err != nil {
-				return err
-			}
-			if !job.IsTerminal() {
-				return exitcode.TimeoutError(
-					"JOB_NOT_READY",
-					"job has not reached terminal state yet; watch before downloading",
-					map[string]any{
-						"jobId":      jobID,
-						"status":     job.Status,
-						"nextAction": "pinepix job watch " + jobID + " --output json",
-					},
-				)
-			}
-			if job.DownloadURL == "" {
-				return exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "job completed without a downloadable output URL")
+			var reqID string
+			if all {
+				var job api.Job
+				meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/jobs/"+url.PathEscape(jobID), nil, &job, nil)
+				if err != nil {
+					return err
+				}
+				if meta != nil {
+					reqID = meta.RequestID
+				}
+				if !job.IsTerminal() {
+					return exitcode.TimeoutError(
+						"JOB_NOT_READY",
+						"job has not reached terminal state yet; watch before downloading",
+						map[string]any{
+							"jobId":      jobID,
+							"status":     job.Status,
+							"nextAction": "pinepix job watch " + jobID + " --output json",
+						},
+					)
+				}
+				ids := job.AllAssetIDs()
+				if len(ids) == 0 {
+					return exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "job completed without any downloadable assetIds")
+				}
+				downloads := make([]*api.DownloadResult, 0, len(ids))
+				for idx, id := range ids {
+					var assetDL api.AssetDownloadResponse
+					dlMeta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/assets/"+url.PathEscape(id)+"/download", nil, &assetDL, nil)
+					if err != nil {
+						return err
+					}
+					if dlMeta != nil && dlMeta.RequestID != "" {
+						reqID = dlMeta.RequestID
+					}
+					dlURL := strings.TrimSpace(assetDL.DownloadURL)
+					if dlURL == "" {
+						dlURL = strings.TrimSpace(assetDL.URL)
+					}
+					if dlURL == "" {
+						return exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "asset download endpoint returned an empty downloadUrl for "+id)
+					}
+					fileName := resolveDownloadFileName(jobID, id, idx+1, assetDL.FileName, assetDL.MimeType)
+					dl, err := client.DownloadToFile(cmd.Context(), dlURL, filepath.Join(outDir, fileName), false)
+					if err != nil {
+						return err
+					}
+					dl.JobID = jobID
+					dl.AssetID = id
+					downloads = append(downloads, dl)
+				}
+				return a.emitSuccess(cmd.CommandPath(), profile, reqID, map[string]any{
+					"jobId":     jobID,
+					"outDir":    outDir,
+					"count":     len(downloads),
+					"downloads": downloads,
+				})
 			}
 
-			sendAuth := strings.HasPrefix(job.DownloadURL, client.BaseURL)
-			dl, err := client.DownloadToFile(cmd.Context(), job.DownloadURL, outPath, sendAuth)
+			var downloadURL string
+			fromAssetDownload := false
+
+			if targetAssetID == "" {
+				var job api.Job
+				meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/jobs/"+url.PathEscape(jobID), nil, &job, nil)
+				if err != nil {
+					return err
+				}
+				if meta != nil {
+					reqID = meta.RequestID
+				}
+				if !job.IsTerminal() {
+					return exitcode.TimeoutError(
+						"JOB_NOT_READY",
+						"job has not reached terminal state yet; watch before downloading",
+						map[string]any{
+							"jobId":      jobID,
+							"status":     job.Status,
+							"nextAction": "pinepix job watch " + jobID + " --output json",
+						},
+					)
+				}
+				downloadURL = strings.TrimSpace(job.DownloadURL)
+				if downloadURL == "" {
+					targetAssetID = job.FirstAssetID()
+				}
+			}
+
+			if downloadURL == "" {
+				if targetAssetID == "" {
+					return exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "job completed without a downloadable output URL or assetId")
+				}
+				var assetDL api.AssetDownloadResponse
+				dlMeta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/assets/"+url.PathEscape(targetAssetID)+"/download", nil, &assetDL, nil)
+				if err != nil {
+					return err
+				}
+				if dlMeta != nil && dlMeta.RequestID != "" {
+					reqID = dlMeta.RequestID
+				}
+				downloadURL = strings.TrimSpace(assetDL.DownloadURL)
+				if downloadURL == "" {
+					downloadURL = strings.TrimSpace(assetDL.URL)
+				}
+				if downloadURL == "" {
+					return exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "asset download endpoint returned an empty downloadUrl")
+				}
+				fromAssetDownload = true
+			}
+
+			sendAuth := !fromAssetDownload && strings.HasPrefix(downloadURL, client.BaseURL)
+			dl, err := client.DownloadToFile(cmd.Context(), downloadURL, outPath, sendAuth)
 			if err != nil {
 				return err
 			}
 			dl.JobID = jobID
-			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, dl)
+			dl.AssetID = targetAssetID
+			return a.emitSuccess(cmd.CommandPath(), profile, reqID, dl)
 		},
 	}
-	cmd.Flags().StringVar(&outPath, "out", "", "Destination local file path")
+	cmd.Flags().StringVar(&outPath, "out", "", "Destination local file path (or directory when --all is set)")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "Destination directory when downloading all outputs via --all")
+	cmd.Flags().StringVar(&assetID, "asset-id", "", "Explicit output asset ID to download via /v1/assets/{assetId}/download")
+	cmd.Flags().BoolVar(&all, "all", false, "Download all output assets of a multi-output job (e.g. image run --count 4) into --out-dir")
 	return cmd
+}
+
+func resolveDownloadFileName(jobID, assetID string, index int, serverFileName, mimeType string) string {
+	if clean := filepath.Base(strings.TrimSpace(serverFileName)); clean != "" && clean != "." && clean != "/" {
+		return fmt.Sprintf("%02d-%s", index, clean)
+	}
+	ext := ".bin"
+	if ct := strings.TrimSpace(strings.Split(mimeType, ";")[0]); ct != "" {
+		switch strings.ToLower(ct) {
+		case "image/png":
+			ext = ".png"
+		case "image/jpeg":
+			ext = ".jpg"
+		case "image/webp":
+			ext = ".webp"
+		case "video/mp4":
+			ext = ".mp4"
+		case "audio/mpeg":
+			ext = ".mp3"
+		case "audio/wav":
+			ext = ".wav"
+		default:
+			if exts, _ := mime.ExtensionsByType(ct); len(exts) > 0 {
+				ext = exts[0]
+			}
+		}
+	}
+	return fmt.Sprintf("%s-%02d-%s%s", jobID, index, assetID, ext)
 }
 
 func (a *App) watchJob(
@@ -222,11 +376,50 @@ func (a *App) watchJob(
 	slp := a.sleeper()
 	deadline := clk.Now().Add(timeout)
 
+	const maxTransientRetries = 5
+	transientErrors := 0
+	lastStatus := "UNKNOWN"
+
 	for {
 		var job api.Job
 		meta, err := client.DoJSON(ctx, http.MethodGet, "/v1/jobs/"+url.PathEscape(jobID), nil, &job, nil)
 		if err != nil {
+			if api.IsRetryablePollError(err) && transientErrors < maxTransientRetries && clk.Now().Before(deadline) {
+				transientErrors++
+				backoff := interval * time.Duration(transientErrors)
+				if remaining := deadline.Sub(clk.Now()); backoff > remaining {
+					backoff = remaining
+				}
+				if sleepErr := slp.Sleep(ctx, backoff); sleepErr != nil {
+					return nil, meta, exitcode.TimeoutError(
+						"JOB_WATCH_TIMEOUT",
+						"job watch interrupted; resume with `pinepix job watch` without resubmitting",
+						map[string]any{
+							"jobId":      jobID,
+							"status":     lastStatus,
+							"nextAction": "pinepix job watch " + jobID + " --output json",
+						},
+					)
+				}
+				continue
+			}
+			var ce *exitcode.CodedError
+			if errors.As(err, &ce) && ce.Code == exitcode.Timeout {
+				return nil, meta, exitcode.TimeoutError(
+					"JOB_WATCH_TIMEOUT",
+					ce.Message+"; resume with `pinepix job watch` without resubmitting",
+					map[string]any{
+						"jobId":      jobID,
+						"status":     lastStatus,
+						"nextAction": "pinepix job watch " + jobID + " --output json",
+					},
+				)
+			}
 			return nil, meta, err
+		}
+		transientErrors = 0
+		if job.Status != "" {
+			lastStatus = job.Status
 		}
 		if job.IsTerminal() {
 			return &job, meta, nil

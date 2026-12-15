@@ -47,12 +47,20 @@ func NewDefaultApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	var credStore auth.CredentialStore = auth.NewKeyringStore()
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(auth.EnvCredStorageMode)), "file") {
+		fs, ferr := auth.NewFileStore("")
+		if ferr != nil {
+			return nil, ferr
+		}
+		credStore = fs
+	}
 	return &App{
 		In:          os.Stdin,
 		Out:         os.Stdout,
 		ErrOut:      os.Stderr,
 		ConfigStore: cfgStore,
-		CredStore:   auth.NewKeyringStore(),
+		CredStore:   credStore,
 		Clock:       auth.RealClock{},
 		Sleeper:     auth.RealSleeper{},
 		Browser:     auth.OSBrowserOpener{},
@@ -144,12 +152,15 @@ func (a *App) newAPIClient() (*api.Client, string, error) {
 		client.UploadClient = a.HTTPClient
 	}
 
+	explicitProfile := strings.TrimSpace(a.flags.Profile) != ""
 	client.AuthProvider = func(ctx context.Context) (string, error) {
-		if envKey := strings.TrimSpace(a.getenv(auth.EnvAPIKey)); envKey != "" {
-			return envKey, nil
-		}
-		if envTok := strings.TrimSpace(a.getenv(auth.EnvAccessToken)); envTok != "" {
-			return envTok, nil
+		if !explicitProfile {
+			if envKey := strings.TrimSpace(a.getenv(auth.EnvAPIKey)); envKey != "" {
+				return envKey, nil
+			}
+			if envTok := strings.TrimSpace(a.getenv(auth.EnvAccessToken)); envTok != "" {
+				return envTok, nil
+			}
 		}
 		if a.CredStore == nil {
 			return "", exitcode.AuthError("AUTH_REQUIRED", "not logged in; run `pinepix auth login` or `pinepix auth set-key`")
@@ -196,7 +207,7 @@ func (a *App) newAPIClient() (*api.Client, string, error) {
 	}
 
 	client.OnUnauthorized = func(ctx context.Context) (string, bool, error) {
-		if strings.TrimSpace(a.getenv(auth.EnvAPIKey)) != "" || strings.TrimSpace(a.getenv(auth.EnvAccessToken)) != "" {
+		if !explicitProfile && (strings.TrimSpace(a.getenv(auth.EnvAPIKey)) != "" || strings.TrimSpace(a.getenv(auth.EnvAccessToken)) != "") {
 			return "", false, nil
 		}
 		if a.CredStore == nil {

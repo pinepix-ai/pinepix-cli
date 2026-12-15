@@ -153,8 +153,13 @@ func (a *App) newAuthWaitCmd() *cobra.Command {
 			if tok.AccountLabel != "" {
 				p.AccountLabel = tok.AccountLabel
 			}
+			if strings.TrimSpace(a.flags.BaseURL) != "" {
+				p.BaseURL = strings.TrimRight(strings.TrimSpace(a.flags.BaseURL), "/")
+			}
 			cfg.Profiles[profile] = p
-			cfg.ActiveProfile = profile
+			if strings.TrimSpace(a.flags.Profile) == "" || cfg.ActiveProfile == "" {
+				cfg.ActiveProfile = profile
+			}
 			if a.ConfigStore != nil {
 				if err := a.ConfigStore.Save(cfg); err != nil {
 					return exitcode.Wrap(exitcode.GeneralError, "CONFIG_SAVE_ERROR", "failed saving CLI profile config", err)
@@ -222,8 +227,13 @@ func (a *App) newAuthSetKeyCmd() *cobra.Command {
 
 			p := cfg.EnsureProfile(profile)
 			p.AuthType = auth.AuthTypeAPIKey
+			if strings.TrimSpace(a.flags.BaseURL) != "" {
+				p.BaseURL = strings.TrimRight(strings.TrimSpace(a.flags.BaseURL), "/")
+			}
 			cfg.Profiles[profile] = p
-			cfg.ActiveProfile = profile
+			if strings.TrimSpace(a.flags.Profile) == "" || cfg.ActiveProfile == "" {
+				cfg.ActiveProfile = profile
+			}
 			if a.ConfigStore != nil {
 				if err := a.ConfigStore.Save(cfg); err != nil {
 					return exitcode.Wrap(exitcode.GeneralError, "CONFIG_SAVE_ERROR", "failed saving CLI profile config", err)
@@ -379,7 +389,15 @@ func (a *App) newAuthLogoutCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			remoteRevoked := false
 			if a.CredStore != nil {
+				if creds, getErr := a.CredStore.Get(profile); getErr == nil && creds != nil && creds.AuthType == auth.AuthTypeOAuth && strings.TrimSpace(creds.RefreshToken) != "" {
+					if client, _, cErr := a.newAPIClient(); cErr == nil {
+						if revErr := client.LogoutDevice(cmd.Context(), creds.RefreshToken); revErr == nil {
+							remoteRevoked = true
+						}
+					}
+				}
 				if err := a.CredStore.Delete(profile); err != nil {
 					return exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed deleting credentials from OS keychain", err)
 				}
@@ -395,9 +413,10 @@ func (a *App) newAuthLogoutCmd() *cobra.Command {
 				}
 			}
 			return a.emitSuccess(cmd.CommandPath(), profile, "", map[string]any{
-				"profile":    profile,
-				"loggedOut":  true,
-				"configPath": configPathOf(a.ConfigStore),
+				"profile":       profile,
+				"loggedOut":     true,
+				"remoteRevoked": remoteRevoked,
+				"configPath":    configPathOf(a.ConfigStore),
 			})
 		},
 	}
@@ -413,7 +432,7 @@ func (a *App) newAuthAccountCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var info api.AccountInfo
+			var info api.UserProfile
 			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/me", nil, &info, nil)
 			if err != nil {
 				return err

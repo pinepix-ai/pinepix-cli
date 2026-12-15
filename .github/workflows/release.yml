@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,11 +24,6 @@ jobs:
       - name: Run tests before release
         run: go test -race -count=1 ./...
 
-      - name: Package skills tarball
-        run: |
-          mkdir -p dist
-          tar -czf dist/pinepix-skills.tar.gz -C skills .
-
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -36,3 +31,11 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package and upload skills tarball to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          tar -czf dist/pinepix-skills.tar.gz -C skills .
+          gh release upload "${GITHUB_REF_NAME}" dist/pinepix-skills.tar.gz --clobber

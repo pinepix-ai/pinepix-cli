@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,12 +14,13 @@ import (
 )
 
 const (
-	KeyringService  = "pinepix-cli"
-	AuthTypeOAuth   = "oauth"
-	AuthTypeAPIKey  = "api_key"
-	EnvAPIKey       = "PINEPIX_API_KEY"
-	EnvAccessToken  = "PINEPIX_ACCESS_TOKEN"
-	KeyPrefixPrefix = "pk_"
+	KeyringService     = "pinepix-cli"
+	AuthTypeOAuth      = "oauth"
+	AuthTypeAPIKey     = "api_key"
+	EnvAPIKey          = "PINEPIX_API_KEY"
+	EnvAccessToken     = "PINEPIX_ACCESS_TOKEN"
+	EnvCredStorageMode = "PINEPIX_CREDENTIAL_STORAGE"
+	KeyPrefixPrefix    = "pk_"
 )
 
 var ErrNotFound = errors.New("credentials not found")
@@ -84,7 +88,7 @@ func (k *KeyringStore) Get(profile string) (*Credentials, error) {
 		if errors.Is(err, keyring.ErrNotFound) {
 			return nil, ErrNotFound
 		}
-		return nil, fmt.Errorf("read keychain for profile %q: %w", profile, err)
+		return nil, fmt.Errorf("read keychain for profile %q: %w (hint: on headless Linux/Docker without D-Bus keychain, export PINEPIX_API_KEY or set PINEPIX_CREDENTIAL_STORAGE=file)", profile, err)
 	}
 	var creds Credentials
 	if err := json.Unmarshal([]byte(raw), &creds); err != nil {
@@ -106,9 +110,113 @@ func (k *KeyringStore) Set(profile string, creds *Credentials) error {
 		return fmt.Errorf("encode credentials: %w", err)
 	}
 	if err := keyring.Set(service, k.keyFor(profile), string(raw)); err != nil {
-		return fmt.Errorf("write keychain for profile %q: %w", profile, err)
+		return fmt.Errorf("write keychain for profile %q: %w (hint: on headless Linux/Docker without D-Bus keychain, export PINEPIX_API_KEY or set PINEPIX_CREDENTIAL_STORAGE=file)", profile, err)
 	}
 	return nil
+}
+
+// FileStore persists credentials in a 0600-protected JSON file for headless Linux/Docker environments.
+type FileStore struct {
+	Path string
+	mu   sync.Mutex
+}
+
+func NewFileStore(path string) (*FileStore, error) {
+	if strings.TrimSpace(path) == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			home, herr := os.UserHomeDir()
+			if herr != nil {
+				return nil, fmt.Errorf("resolve config dir: %w", err)
+			}
+			dir = filepath.Join(home, ".config")
+		}
+		path = filepath.Join(dir, "pinepix", "credentials.json")
+	}
+	return &FileStore{Path: path}, nil
+}
+
+func (f *FileStore) loadLocked() (map[string]Credentials, error) {
+	data, err := os.ReadFile(f.Path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return make(map[string]Credentials), nil
+		}
+		return nil, err
+	}
+	var m map[string]Credentials
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]Credentials)
+	}
+	return m, nil
+}
+
+func (f *FileStore) saveLocked(m map[string]Credentials) error {
+	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := f.Path + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, f.Path)
+}
+
+func (f *FileStore) Get(profile string) (*Credentials, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, err := f.loadLocked()
+	if err != nil {
+		return nil, err
+	}
+	c, ok := m[profile]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	copyCreds := c
+	if c.Scopes != nil {
+		copyCreds.Scopes = append([]string(nil), c.Scopes...)
+	}
+	return &copyCreds, nil
+}
+
+func (f *FileStore) Set(profile string, creds *Credentials) error {
+	if creds == nil {
+		return errors.New("credentials must not be nil")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, err := f.loadLocked()
+	if err != nil {
+		return err
+	}
+	copyCreds := *creds
+	if creds.Scopes != nil {
+		copyCreds.Scopes = append([]string(nil), creds.Scopes...)
+	}
+	m[profile] = copyCreds
+	return f.saveLocked(m)
+}
+
+func (f *FileStore) Delete(profile string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, err := f.loadLocked()
+	if err != nil {
+		return err
+	}
+	if _, ok := m[profile]; !ok {
+		return nil
+	}
+	delete(m, profile)
+	return f.saveLocked(m)
 }
 
 func (k *KeyringStore) Delete(profile string) error {

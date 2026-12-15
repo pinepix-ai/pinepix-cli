@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,5 +47,11 @@ jobs:
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -o /dev/null ./cmd/pinepix
           done
 
-      - name: ShellCheck install.sh
-        run: shellcheck scripts/install.sh
+      - name: Check install.sh syntax and lint
+        run: |
+          bash -n scripts/install.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck scripts/install.sh
+          else
+            echo "shellcheck not installed on runner; bash -n syntax check passed"
+          fi
