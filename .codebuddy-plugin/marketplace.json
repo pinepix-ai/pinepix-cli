@@ -1,0 +1,27 @@
+{
+  "name": "pinepix-cli",
+  "vendor": "PinePix",
+  "homepage": "https://pinepix.ai/cli",
+  "version": "0.2.0",
+  "description": "Official PinePix CLI and WorkBuddy/CodeBuddy skills for AI media generation, viral remakes, video translation, e-commerce PDP, and drama production.",
+  "skills": [
+    {
+      "name": "pinepix",
+      "path": "skills/pinepix",
+      "entry": "SKILL.md",
+      "description": "Core PinePix CLI workflow for image, video, voice, credits, and safe job execution."
+    },
+    {
+      "name": "pinepix-commerce",
+      "path": "skills/pinepix-commerce",
+      "entry": "SKILL.md",
+      "description": "E-commerce and social growth workflows: managed remakes, video translation, and PDP planning."
+    },
+    {
+      "name": "pinepix-drama",
+      "path": "skills/pinepix-drama",
+      "entry": "SKILL.md",
+      "description": "Local Markdown/JSON drama workspace sync, budget confirmation, and episode export."
+    }
+  ]
+}

@@ -15,13 +15,13 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 
 1. **Orient once per session**: run `pinepix briefing --output json` to check default models, off-peak `--channel slow` discounts, and CLI upgrade hints. For unfamiliar flags, run `pinepix schema <subcmd> --output json` instead of guessing.
 2. **Ensure authentication**: if any command exits `11` (`AUTH_REQUIRED`), follow [`references/auth-and-safety.md`](references/auth-and-safety.md) (Device Flow `auth login` + `auth wait --device-code`, or stdin `auth set-key`). Never paste tokens or API keys into shell arguments or files.
-3. **Stage local assets first**: upload local reference images/videos/audio with `pinepix media stage <file...> --output json`. The CLI runs a two-step presigned upload + confirm flow and returns a real Snowflake `assetId` (also exposed as `stagingId`) ready to pass to `--first-frame`, `--last-frame`, `--ref`, or `--source`.
-4. **Estimate before spending**: run `pinepix estimate --type <image|video|remove-background> --model <m> --channel <normal|slow> [--resolution <r>] [--duration <s>] [--aspect-ratio <ar>] --output json` (or merge JSON via `--inputs`; `standard` is accepted as an alias for `normal`) for multi-asset or video workloads, and recommend `--channel slow` for non-urgent batches.
+3. **Stage local assets first**: upload local reference images/videos/audio or remote HTTP(S) URLs concurrently with `pinepix media stage <file-or-url...> --output json`. The CLI runs a two-step presigned upload + confirm flow (marked temporary so it does not pollute permanent libraries) and returns real Snowflake `assetId`s ready for `--first-frame`, `--last-frame`, `--ref`, `--ref-video`, `--ref-audio`, `--source`, or `--video`.
+4. **Estimate before spending**: run `pinepix estimate --type <image|video|remove-background|dub|translate> --model <m> --channel <normal|slow> [--resolution <r>] [--duration <s>] [--aspect-ratio <ar>] [--asset-id <id>] --output json` for multi-asset, dub, translate, or video workloads, and recommend `--channel slow` for non-urgent video batches.
 5. **Submit with ceiling and idempotency**:
    - Pass `--credit-ceiling <n>` when the user already approved a budget, or let the server enforce its threshold.
    - Specify `--resolution` on `image run` (default `1K`) or `video run` when quality matters.
-   - Use `--no-wait` for long video/remake/translate jobs and follow up with `pinepix job watch <jobId> --output json`.
-6. **Verify local delivery**: download finished outputs via `pinepix job download <jobId> --out <path> [--asset-id <id>] --output json` (auto-resolves the primary output `assetId` via `/v1/assets/{assetId}/download`, or pick a specific asset with `--asset-id`) and confirm `bytesWritten > 0` and the saved file path before reporting completion.
+   - Use `--no-wait` for long video/remake/translate jobs and follow up with `pinepix job watch <jobId> --output json` (auto-retries transient 5xx/network glitches).
+6. **Verify local delivery**: download finished outputs via `pinepix job download <jobId> --out <path> [--asset-id <id>] --output json` (or `--all --out-dir <dir>` for multi-image jobs like `--count 4`) and confirm `bytesWritten > 0` before reporting completion.
 
 ## Semantic Exit Codes (Mandatory Actions)
 
@@ -35,7 +35,9 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 | `13` | **Policy / balance / limit blocked** | Stop immediately and report the exact reason (recharge link, plan upgrade, or contact team admin). Do not retry. |
 | `20` | **Wait timed out** | Keep waiting with the same `jobId` (`pinepix job watch <jobId>`) or `deviceCode` (`pinepix auth wait --device-code <code>`). Never resubmit. |
 
-## References (Load Only When Needed)
+## References & Companion Skills (Load Only When Needed)
 
-- Authentication, multi-profile management, and exit-code edge cases: [`references/auth-and-safety.md`](references/auth-and-safety.md)
-- Video slow-channel batching, remake/translate/PDP/drama workflows: [`references/workflows.md`](references/workflows.md)
+- Authentication, headless Linux `PINEPIX_API_KEY` / `PINEPIX_CREDENTIAL_STORAGE=file`, multi-profile management: [`references/auth-and-safety.md`](references/auth-and-safety.md)
+- Video slow-channel batching, voice dub/replace, FlowCanvas sync, team space: [`references/workflows.md`](references/workflows.md)
+- E-commerce & growth pipelines (Remake / Translate / PDP): companion skill `pinepix-commerce`
+- Multi-episode drama Markdown/JSON sync & budgets: companion skill `pinepix-drama`

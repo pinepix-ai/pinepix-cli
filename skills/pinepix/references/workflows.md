@@ -22,26 +22,37 @@ pinepix video run \
 # 4. Watch until completion (resume with same jobId on exit 20)
 pinepix job watch 190000000000000999 --timeout 10m --output json
 
-# 5. Atomic download with non-empty SHA-256 verification (pass --asset-id for multi-asset jobs)
+# 5. Atomic download with non-empty SHA-256 verification (use --all --out-dir for multi-image jobs)
 pinepix job download 190000000000000999 --out ./out/clip-01.mp4 --output json
+pinepix job download 190000000000000888 --all --out-dir ./out/batch --output json
 ```
 
-## Image Generation, Editing & Dubbing
+## Image Generation, Editing, Dubbing & Voice Replacement
 
 - **Image generation**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --count 2 --ref <assetId> --output json`
 - **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
-- **Voice dubbing**: list voices via `pinepix voice list --output json`, then submit with `pinepix voice dub --video <videoAssetId> --voice-id <id> --text "..." --no-wait --output json` (`voice tts` remains available as a compatibility alias).
+- **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --channel slow --output json`
+- **Voice dubbing**: list voices via `pinepix voice list --output json`, then submit with `pinepix voice dub --video <videoAssetId> --language en --voice-id <id> --srt-file ./script.srt --no-wait --output json` (or `--text "..."` auto-wrapped as single-cue SRT).
+- **Voice replacement**: list preset voices via `pinepix voice replace-voices --language zh --output json`, then run `pinepix voice replace --video <videoAssetId> --voice-id <id> --provider TENCENT_MPS --src-lang zh --no-wait --output json`.
 
-## E-Commerce Vertical Workflows
+## E-Commerce Vertical Workflows (See Also `pinepix-commerce` Skill)
 
-- **Viral-video remake**: stage reference video + product images, then run `pinepix remake run --ref-video <stg> --product-image <stg1>,<stg2> --mode managed --no-wait --output json`.
-- **Multi-speaker video translation & lip-sync**: `pinepix translate run --video <stg> --target-lang en --lip-sync --no-wait --output json`.
-- **E-commerce PDP planning**: `pinepix pdp plan --product-image <stg1>,<stg2> --brief "<selling points>" --output json`, followed by `pinepix pdp generate --plan-id <id> --no-wait --output json`.
+- **Managed viral-video remake**: `pinepix remake quote --source-asset <vidId> --output json` -> `pinepix remake run --source-asset <vidId> --product-id <prodId> --language en --country US --credit-ceiling <n> --output json` -> `pinepix remake status <remakeId> --output json`.
+- **Fast / multi-speaker video translation**: `pinepix translate quote --video <vidId> --burn-subtitle --output json` -> `pinepix translate run --video <vidId> --target-lang en --burn-subtitle --no-wait --output json` (or `pinepix translate multi create` + `confirm` for multi-speaker review).
+- **E-commerce PDP planning**: `pinepix pdp plan --product-name "<name>" --product-image <img1>,<img2> --selling-point "<pt>" --output json` (auto-polls `/v1/ai-tasks/{id}`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json`.
 
-## Local Markdown Drama Workspace
+## FlowCanvas Bidirectional Sync & Team Space
 
-Initialize a clean local directory where Markdown files remain the source of truth and regenerated outputs archive previous versions into `old/`:
+- **Canvas pull / push**: `pinepix canvas sync <projectId> --mode pull --file ./canvas.json --output json` and `pinepix canvas sync <projectId> --mode push --file ./canvas.json --output json` (uses optimistic lock `version` and archives previous local snapshots into `old/`).
+- **Team space**: `pinepix space info --output json`, `pinepix space folders --output json`, `pinepix space assets --output json`.
+
+## Local Markdown/JSON Drama Workspace (See Also `pinepix-drama` Skill)
+
+Initialize, pull/diff, edit locally, push with optimistic locking, confirm phase budgets, and export:
 
 ```bash
 pinepix drama init --dir ./my-drama --title "星海回响" --output json
+pinepix drama diff <projectId> --dir ./my-drama --pull --output json
+pinepix drama push <projectId> --dir ./my-drama --dry-run --output json
+pinepix drama budget quote <projectId> --phase PILOT --episodes 1 --output json
 ```

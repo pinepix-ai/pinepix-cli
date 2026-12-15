@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -315,6 +318,8 @@ func (a *App) newVideoCmd() *cobra.Command {
 		firstFrame  string
 		lastFrame   string
 		refs        []string
+		refVideos   []string
+		refAudios   []string
 		extraJSON   string
 		noWait      bool
 		timeout     time.Duration
@@ -355,7 +360,22 @@ func (a *App) newVideoCmd() *cobra.Command {
 				payload["lastFrameAssetId"] = lastFrame
 			}
 			if len(refs) > 0 {
-				payload["referenceAssetIds"] = refs
+				refImgs := make([]map[string]any, 0, len(refs))
+				for _, id := range refs {
+					trimmed := strings.TrimSpace(id)
+					if trimmed != "" {
+						refImgs = append(refImgs, map[string]any{"assetId": trimmed})
+					}
+				}
+				if len(refImgs) > 0 {
+					payload["referenceImages"] = refImgs
+				}
+			}
+			if len(refVideos) > 0 {
+				payload["referenceVideoAssetIds"] = refVideos
+			}
+			if len(refAudios) > 0 {
+				payload["referenceAudioAssetIds"] = refAudios
 			}
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
@@ -372,7 +392,9 @@ func (a *App) newVideoCmd() *cobra.Command {
 	runCmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard | slow (maps to NORMAL | SLOW)")
 	runCmd.Flags().StringVar(&firstFrame, "first-frame", "", "Staged first-frame image asset ID (maps to firstFrameAssetId)")
 	runCmd.Flags().StringVar(&lastFrame, "last-frame", "", "Staged last-frame image asset ID (maps to lastFrameAssetId)")
-	runCmd.Flags().StringSliceVar(&refs, "ref", nil, "Additional reference asset IDs (maps to referenceAssetIds)")
+	runCmd.Flags().StringSliceVar(&refs, "ref", nil, "Staged reference image asset IDs (maps to referenceImages[{assetId}])")
+	runCmd.Flags().StringSliceVar(&refVideos, "ref-video", nil, "Staged reference video asset IDs (maps to referenceVideoAssetIds)")
+	runCmd.Flags().StringSliceVar(&refAudios, "ref-audio", nil, "Staged reference audio asset IDs (maps to referenceAudioAssetIds)")
 	runCmd.Flags().StringVar(&extraJSON, "extra", "", "Additional model-specific JSON fields")
 	runCmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId without polling")
 	runCmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration before exiting with code 20")
@@ -409,7 +431,12 @@ func (a *App) newVoiceCmd() *cobra.Command {
 	var (
 		dubVideoAssetID string
 		dubVoiceID      string
+		dubLanguage     string
+		dubModelID      string
+		dubSRT          string
+		dubSRTFile      string
 		dubText         string
+		dubPreserveBg   bool
 		dubExtraJSON    string
 		dubNoWait       bool
 		dubTimeout      time.Duration
@@ -417,20 +444,25 @@ func (a *App) newVoiceCmd() *cobra.Command {
 	)
 	dubCmd := &cobra.Command{
 		Use:   "dub",
-		Short: "Submit a video dubbing / voice synthesis job via /v1/videos/dub",
+		Short: "Submit a video dubbing job via POST /v1/videos/dub",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(dubVoiceID) == "" || (strings.TrimSpace(dubText) == "" && strings.TrimSpace(dubVideoAssetID) == "") {
-				return exitcode.InvalidArg("--voice-id and at least one of --text or --video are required")
+			srtContent, err := resolveSRTInput(dubSRT, dubSRTFile, dubText)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(dubVideoAssetID) == "" || strings.TrimSpace(dubVoiceID) == "" || strings.TrimSpace(dubLanguage) == "" || srtContent == "" {
+				return exitcode.InvalidArg("--video, --voice-id, --language, and one of --srt / --srt-file / --text are required")
 			}
 			payload := map[string]any{
-				"voiceId": strings.TrimSpace(dubVoiceID),
+				"assetId":                 strings.TrimSpace(dubVideoAssetID),
+				"language":                strings.TrimSpace(dubLanguage),
+				"voiceId":                 strings.TrimSpace(dubVoiceID),
+				"srt":                     srtContent,
+				"preserveBackgroundAudio": dubPreserveBg,
 			}
-			if strings.TrimSpace(dubVideoAssetID) != "" {
-				payload["videoAssetId"] = strings.TrimSpace(dubVideoAssetID)
-			}
-			if strings.TrimSpace(dubText) != "" {
-				payload["text"] = dubText
+			if strings.TrimSpace(dubModelID) != "" {
+				payload["modelId"] = strings.TrimSpace(dubModelID)
 			}
 			if err := mergeExtraJSON(payload, dubExtraJSON); err != nil {
 				return err
@@ -438,9 +470,14 @@ func (a *App) newVoiceCmd() *cobra.Command {
 			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/dub", payload, dubNoWait, dubInterval, dubTimeout)
 		},
 	}
-	dubCmd.Flags().StringVar(&dubVideoAssetID, "video", "", "Optional staged video asset ID to dub (maps to videoAssetId)")
+	dubCmd.Flags().StringVar(&dubVideoAssetID, "video", "", "Staged video asset ID to dub (maps to assetId)")
+	dubCmd.Flags().StringVar(&dubLanguage, "language", "", "Target language code (e.g. zh, en, ja, es)")
 	dubCmd.Flags().StringVar(&dubVoiceID, "voice-id", "", "Voice ID from `pinepix voice list`")
-	dubCmd.Flags().StringVar(&dubText, "text", "", "Speech script text")
+	dubCmd.Flags().StringVar(&dubModelID, "model", "", "Optional TTS modelId")
+	dubCmd.Flags().StringVar(&dubSRT, "srt", "", "Inline SRT subtitle text")
+	dubCmd.Flags().StringVar(&dubSRTFile, "srt-file", "", "Path to a local UTF-8 .srt subtitle file")
+	dubCmd.Flags().StringVar(&dubText, "text", "", "Plain speech text (auto-wrapped as a single-cue SRT if --srt/--srt-file omitted)")
+	dubCmd.Flags().BoolVar(&dubPreserveBg, "preserve-bg", true, "Preserve and mix original background audio")
 	dubCmd.Flags().StringVar(&dubExtraJSON, "extra", "", "Additional JSON fields for /v1/videos/dub")
 	dubCmd.Flags().BoolVar(&dubNoWait, "no-wait", false, "Return immediately with jobId")
 	dubCmd.Flags().DurationVar(&dubTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
@@ -448,7 +485,10 @@ func (a *App) newVoiceCmd() *cobra.Command {
 
 	var (
 		voiceID      string
+		language     string
 		text         string
+		srtRaw       string
+		srtFile      string
 		ttsVideoID   string
 		ttsExtraJSON string
 		noWait       bool
@@ -457,18 +497,21 @@ func (a *App) newVoiceCmd() *cobra.Command {
 	)
 	ttsCmd := &cobra.Command{
 		Use:   "tts",
-		Short: "Compatibility alias for voice dubbing via /v1/videos/dub (prefer `pinepix voice dub`)",
+		Short: "Compatibility alias for video dubbing via POST /v1/videos/dub (prefer `pinepix voice dub`)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(voiceID) == "" || strings.TrimSpace(text) == "" {
-				return exitcode.InvalidArg("--voice-id and --text are required")
+			srtContent, err := resolveSRTInput(srtRaw, srtFile, text)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(ttsVideoID) == "" || strings.TrimSpace(voiceID) == "" || strings.TrimSpace(language) == "" || srtContent == "" {
+				return exitcode.InvalidArg("--video, --voice-id, --language, and --text (or --srt/--srt-file) are required")
 			}
 			payload := map[string]any{
-				"voiceId": strings.TrimSpace(voiceID),
-				"text":    text,
-			}
-			if strings.TrimSpace(ttsVideoID) != "" {
-				payload["videoAssetId"] = strings.TrimSpace(ttsVideoID)
+				"assetId":  strings.TrimSpace(ttsVideoID),
+				"language": strings.TrimSpace(language),
+				"voiceId":  strings.TrimSpace(voiceID),
+				"srt":      srtContent,
 			}
 			if err := mergeExtraJSON(payload, ttsExtraJSON); err != nil {
 				return err
@@ -477,15 +520,115 @@ func (a *App) newVoiceCmd() *cobra.Command {
 		},
 	}
 	ttsCmd.Flags().StringVar(&voiceID, "voice-id", "", "Voice ID from `pinepix voice list`")
-	ttsCmd.Flags().StringVar(&text, "text", "", "Speech script text")
-	ttsCmd.Flags().StringVar(&ttsVideoID, "video", "", "Optional staged video asset ID (maps to videoAssetId)")
+	ttsCmd.Flags().StringVar(&language, "language", "zh", "Target language code (e.g. zh, en, ja)")
+	ttsCmd.Flags().StringVar(&text, "text", "", "Speech script text (wrapped as SRT)")
+	ttsCmd.Flags().StringVar(&srtRaw, "srt", "", "Inline SRT subtitle text")
+	ttsCmd.Flags().StringVar(&srtFile, "srt-file", "", "Path to a local UTF-8 .srt file")
+	ttsCmd.Flags().StringVar(&ttsVideoID, "video", "", "Staged video asset ID (maps to assetId)")
 	ttsCmd.Flags().StringVar(&ttsExtraJSON, "extra", "", "Additional JSON fields for /v1/videos/dub")
 	ttsCmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
 	ttsCmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration")
 	ttsCmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "Polling interval")
 
-	cmd.AddCommand(listCmd, dubCmd, ttsCmd)
+	var replaceLang string
+	replaceVoicesCmd := &cobra.Command{
+		Use:   "replace-voices",
+		Short: "List preset voices for video voice replacement (GET /v1/videos/voice-replace/voices)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			q := url.Values{}
+			if strings.TrimSpace(replaceLang) != "" {
+				q.Set("language", strings.TrimSpace(replaceLang))
+			}
+			var resp any
+			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/videos/voice-replace/voices", nil, &resp, &api.RequestOptions{
+				Query: q,
+			})
+			if err != nil {
+				return err
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+		},
+	}
+	replaceVoicesCmd.Flags().StringVar(&replaceLang, "language", "", "Optional language filter (e.g. zh, en)")
+
+	var (
+		vrVideoID   string
+		vrVoiceID   string
+		vrProvider  string
+		vrSrcLang   string
+		vrSRT       string
+		vrSRTFile   string
+		vrExtraJSON string
+		vrNoWait    bool
+		vrTimeout   time.Duration
+		vrInterval  time.Duration
+	)
+	replaceCmd := &cobra.Command{
+		Use:   "replace",
+		Short: "Replace the speaker voice in a video (POST /v1/videos/voice-replace)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(vrVideoID) == "" || strings.TrimSpace(vrVoiceID) == "" {
+				return exitcode.InvalidArg("--video and --voice-id are required")
+			}
+			payload := map[string]any{
+				"assetId": strings.TrimSpace(vrVideoID),
+				"voiceId": strings.TrimSpace(vrVoiceID),
+			}
+			if strings.TrimSpace(vrProvider) != "" {
+				payload["provider"] = strings.ToUpper(strings.TrimSpace(vrProvider))
+			}
+			if strings.TrimSpace(vrSrcLang) != "" {
+				payload["srcLang"] = strings.TrimSpace(vrSrcLang)
+			}
+			srtContent, err := resolveSRTInput(vrSRT, vrSRTFile, "")
+			if err != nil {
+				return err
+			}
+			if srtContent != "" {
+				payload["srt"] = srtContent
+			}
+			if err := mergeExtraJSON(payload, vrExtraJSON); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/voice-replace", payload, vrNoWait, vrInterval, vrTimeout)
+		},
+	}
+	replaceCmd.Flags().StringVar(&vrVideoID, "video", "", "Staged video asset ID (maps to assetId)")
+	replaceCmd.Flags().StringVar(&vrVoiceID, "voice-id", "", "Target voice ID")
+	replaceCmd.Flags().StringVar(&vrProvider, "provider", "", "Voice provider: TENCENT_MPS | MINIMAX")
+	replaceCmd.Flags().StringVar(&vrSrcLang, "src-lang", "", "Source video language (required for TENCENT_MPS)")
+	replaceCmd.Flags().StringVar(&vrSRT, "srt", "", "Inline SRT subtitle text (required for MINIMAX)")
+	replaceCmd.Flags().StringVar(&vrSRTFile, "srt-file", "", "Path to local UTF-8 .srt file")
+	replaceCmd.Flags().StringVar(&vrExtraJSON, "extra", "", "Additional JSON fields")
+	replaceCmd.Flags().BoolVar(&vrNoWait, "no-wait", false, "Return immediately with jobId")
+	replaceCmd.Flags().DurationVar(&vrTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
+	replaceCmd.Flags().DurationVar(&vrInterval, "interval", 3*time.Second, "Polling interval")
+
+	cmd.AddCommand(listCmd, dubCmd, ttsCmd, replaceVoicesCmd, replaceCmd)
 	return cmd
+}
+
+func resolveSRTInput(inlineSRT, srtFile, plainText string) (string, error) {
+	if strings.TrimSpace(srtFile) != "" {
+		b, err := os.ReadFile(strings.TrimSpace(srtFile))
+		if err != nil {
+			return "", exitcode.Wrap(exitcode.InvalidArgs, "SRT_READ_ERROR", fmt.Sprintf("failed reading --srt-file %q", srtFile), err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	if strings.TrimSpace(inlineSRT) != "" {
+		return strings.TrimSpace(inlineSRT), nil
+	}
+	if trimmed := strings.TrimSpace(plainText); trimmed != "" {
+		return "1\n00:00:00,000 --> 00:00:10,000\n" + trimmed, nil
+	}
+	return "", nil
 }
 
 func mergeExtraJSON(dst map[string]any, raw string) error {

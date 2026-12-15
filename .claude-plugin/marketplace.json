@@ -1,0 +1,31 @@
+{
+  "name": "pinepix-cli",
+  "owner": {
+    "name": "PinePix",
+    "url": "https://pinepix.ai"
+  },
+  "metadata": {
+    "description": "Official PinePix Agent-First CLI and open skills for AI image/video generation, viral-video remakes, multi-speaker translation, e-commerce PDP planning, and drama workspaces.",
+    "version": "0.2.0"
+  },
+  "plugins": [
+    {
+      "name": "pinepix",
+      "source": "./skills/pinepix",
+      "description": "Core PinePix CLI skill: Device Flow auth, credit ceiling safety, concurrent media staging, image/video/voice generation, and verified downloads.",
+      "version": "0.2.0"
+    },
+    {
+      "name": "pinepix-commerce",
+      "source": "./skills/pinepix-commerce",
+      "description": "PinePix e-commerce and social growth pipelines: managed viral-video remakes, video translation with lip-sync, and PDP visual planning.",
+      "version": "0.2.0"
+    },
+    {
+      "name": "pinepix-drama",
+      "source": "./skills/pinepix-drama",
+      "description": "PinePix multi-episode drama workspace sync: local Markdown/JSON diff & push, phase budget control, and episode composition.",
+      "version": "0.2.0"
+    }
+  ]
+}

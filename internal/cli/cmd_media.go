@@ -17,32 +17,30 @@ func (a *App) newMediaCmd() *cobra.Command {
 		Short: "Stage local media files or URLs into temporary PinePix staging storage",
 	}
 
+	var concurrency int
 	stageCmd := &cobra.Command{
 		Use:   "stage <file-or-url> [file-or-url...]",
-		Short: "Upload local files or register remote URLs and return stagingIds with metadata",
+		Short: "Concurrently upload local files or remote URLs into temporary PinePix staging storage",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
-			results := make([]*api.StagedAssetResult, 0, len(args))
-			var lastReqID string
-			for _, src := range args {
-				res, meta, err := client.StageSource(cmd.Context(), src, a.flags.DryRun)
-				if err != nil {
-					return err
-				}
-				if meta != nil && meta.RequestID != "" {
-					lastReqID = meta.RequestID
-				}
-				results = append(results, res)
+			results, meta, err := client.StageSourcesConcurrent(cmd.Context(), args, a.flags.DryRun, concurrency)
+			if err != nil {
+				return err
 			}
-			return a.emitSuccess(cmd.CommandPath(), profile, lastReqID, map[string]any{
+			reqID := ""
+			if meta != nil {
+				reqID = meta.RequestID
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, reqID, map[string]any{
 				"staged": results,
 			})
 		},
 	}
+	stageCmd.Flags().IntVar(&concurrency, "concurrency", 4, "Maximum concurrent staging uploads")
 
 	cmd.AddCommand(stageCmd)
 	return cmd
@@ -57,6 +55,9 @@ func (a *App) newEstimateCmd() *cobra.Command {
 		aspectRatio string
 		durationSec int
 		count       int
+		assetID     string
+		provider    string
+		lipSync     bool
 		inputsRaw   string
 	)
 	cmd := &cobra.Command{
@@ -66,7 +67,7 @@ func (a *App) newEstimateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			trimmedType := strings.TrimSpace(taskType)
 			if trimmedType == "" {
-				return exitcode.InvalidArg("--type is required (image | video | remove-background)")
+				return exitcode.InvalidArg("--type is required (image | video | remove-background | dub | translate)")
 			}
 			normChannel, err := normalizeChannel(channel)
 			if err != nil {
@@ -125,6 +126,15 @@ func (a *App) newEstimateCmd() *cobra.Command {
 			if cmd.Flags().Changed("count") {
 				payload["count"] = count
 			}
+			if strings.TrimSpace(assetID) != "" {
+				payload["assetId"] = strings.TrimSpace(assetID)
+			}
+			if strings.TrimSpace(provider) != "" {
+				payload["provider"] = strings.ToUpper(strings.TrimSpace(provider))
+			}
+			if cmd.Flags().Changed("lip-sync") {
+				payload["enableLipsync"] = lipSync
+			}
 
 			client, profile, err := a.newAPIClient()
 			if err != nil {
@@ -139,13 +149,16 @@ func (a *App) newEstimateCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&taskType, "type", "", "Task type: image | video | remove-background")
+	cmd.Flags().StringVar(&taskType, "type", "", "Task type: image | video | remove-background | dub | translate")
 	cmd.Flags().StringVar(&model, "model", "", "Optional target model key")
 	cmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard | slow (maps to NORMAL | SLOW)")
 	cmd.Flags().StringVar(&resolution, "resolution", "", "Optional target resolution (e.g. 1K, 2K, 720p, 1080p)")
 	cmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "", "Optional aspect ratio (e.g. 1:1, 9:16, 16:9)")
 	cmd.Flags().IntVar(&durationSec, "duration", 0, "Optional video duration in seconds (durationSeconds)")
 	cmd.Flags().IntVar(&count, "count", 0, "Optional output count")
+	cmd.Flags().StringVar(&assetID, "asset-id", "", "Staged video asset ID (required for --type dub|translate)")
+	cmd.Flags().StringVar(&provider, "provider", "", "Optional translate provider: TENCENT_MPS | HEYGEN")
+	cmd.Flags().BoolVar(&lipSync, "lip-sync", false, "Enable lip-sync when estimating --type translate")
 	cmd.Flags().StringVar(&inputsRaw, "inputs", "", "Optional JSON object merged into top-level estimate fields")
 	return cmd
 }

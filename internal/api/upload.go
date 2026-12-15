@@ -8,14 +8,65 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 )
 
-// StageSource stages either a remote URL or a local file via the two-step staging API.
+// StageSourcesConcurrent stages multiple local files or URLs concurrently while preserving input order.
+func (c *Client) StageSourcesConcurrent(ctx context.Context, sources []string, dryRun bool, concurrency int) ([]*StagedAssetResult, *ResponseMeta, error) {
+	if len(sources) == 0 {
+		return nil, &ResponseMeta{}, nil
+	}
+	if concurrency <= 0 {
+		concurrency = 4
+	}
+	if concurrency > len(sources) {
+		concurrency = len(sources)
+	}
+
+	results := make([]*StagedAssetResult, len(sources))
+	metas := make([]*ResponseMeta, len(sources))
+	errs := make([]error, len(sources))
+
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	for i, src := range sources {
+		wg.Add(1)
+		go func(idx int, s string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			res, meta, err := c.StageSource(ctx, s, dryRun)
+			results[idx] = res
+			metas[idx] = meta
+			errs[idx] = err
+		}(i, src)
+	}
+	wg.Wait()
+
+	var lastMeta *ResponseMeta
+	for i := range sources {
+		if errs[i] != nil {
+			return nil, metas[i], errs[i]
+		}
+		if metas[i] != nil && metas[i].RequestID != "" {
+			lastMeta = metas[i]
+		}
+	}
+	if lastMeta == nil {
+		lastMeta = &ResponseMeta{}
+	}
+	return results, lastMeta, nil
+}
+
+// StageSource stages either a remote HTTP(S) URL (fetched locally into a temp file then two-step uploaded)
+// or a local file via the two-step staging API.
 func (c *Client) StageSource(ctx context.Context, source string, dryRun bool) (*StagedAssetResult, *ResponseMeta, error) {
 	trimmed := strings.TrimSpace(source)
 	if trimmed == "" {
@@ -30,30 +81,86 @@ func (c *Client) StageSource(ctx context.Context, source string, dryRun bool) (*
 				Source:    trimmed,
 			}, &ResponseMeta{}, nil
 		}
-		var ticket StageAssetTicket
-		meta, err := c.DoJSON(ctx, http.MethodPost, "/v1/open/assets/stage", StageAssetRequest{
-			SourceURL: trimmed,
-		}, &ticket, nil)
+		tmpFile, cleanup, err := c.fetchURLToTempFile(ctx, trimmed)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer cleanup()
+		res, meta, err := c.stageLocalFile(ctx, tmpFile, false)
 		if err != nil {
 			return nil, meta, err
 		}
-		id := ticket.StagingID
-		if id == "" {
-			id = ticket.StorageKey
-		}
-		return &StagedAssetResult{
-			StagingID:   id,
-			AssetID:     id,
-			StorageKey:  ticket.StorageKey,
-			Source:      trimmed,
-			MimeType:    ticket.ContentType,
-			ContentType: ticket.ContentType,
-			AssetURL:    ticket.AssetURL,
-			Metadata:    ticket.Metadata,
-		}, meta, nil
+		res.Source = trimmed
+		return res, meta, nil
 	}
 
 	return c.stageLocalFile(ctx, trimmed, dryRun)
+}
+
+func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string, func(), error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", nil, exitcode.InvalidArg(fmt.Sprintf("invalid media URL %q", rawURL))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "failed creating URL fetch request", err)
+	}
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	dlClient := c.UploadClient
+	if dlClient == nil {
+		dlClient = c.HTTPClient
+	}
+	if dlClient == nil {
+		dlClient = http.DefaultClient
+	}
+	resp, err := dlClient.Do(req)
+	if err != nil {
+		return "", nil, exitcode.Wrap(exitcode.GeneralError, "URL_FETCH_FAILED", fmt.Sprintf("failed downloading %q: %v", rawURL, err), err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", nil, exitcode.New(exitcode.GeneralError, "URL_FETCH_HTTP_ERROR", fmt.Sprintf("fetching %q returned HTTP %d", rawURL, resp.StatusCode))
+	}
+
+	baseName := path.Base(u.Path)
+	if baseName == "" || baseName == "/" || baseName == "." {
+		baseName = "remote-media"
+	}
+	if filepath.Ext(baseName) == "" {
+		if ct := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]); ct != "" {
+			if exts, _ := mime.ExtensionsByType(ct); len(exts) > 0 {
+				baseName += exts[0]
+			}
+		}
+	}
+	tmpDir, err := os.MkdirTemp("", "pinepix-url-stage-*")
+	if err != nil {
+		return "", nil, exitcode.Wrap(exitcode.GeneralError, "TEMP_DIR_ERROR", "failed creating temp staging directory", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	dstPath := filepath.Join(tmpDir, filepath.Base(baseName))
+	f, err := os.Create(dstPath)
+	if err != nil {
+		cleanup()
+		return "", nil, exitcode.Wrap(exitcode.GeneralError, "TEMP_FILE_ERROR", "failed creating temp staging file", err)
+	}
+	written, err := io.Copy(f, resp.Body)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		cleanup()
+		if err == nil {
+			err = closeErr
+		}
+		return "", nil, exitcode.Wrap(exitcode.GeneralError, "URL_FETCH_STREAM_ERROR", "failed saving fetched media URL", err)
+	}
+	if written <= 0 {
+		cleanup()
+		return "", nil, exitcode.InvalidArg(fmt.Sprintf("remote URL %q returned empty body (0 bytes)", rawURL))
+	}
+	return dstPath, cleanup, nil
 }
 
 func (c *Client) stageLocalFile(ctx context.Context, filePath string, dryRun bool) (*StagedAssetResult, *ResponseMeta, error) {

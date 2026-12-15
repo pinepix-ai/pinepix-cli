@@ -63,6 +63,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.newPDPCmd(),
 		a.newCanvasCmd(),
 		a.newDramaCmd(),
+		a.newSpaceCmd(),
 	)
 
 	// Wrap flag parsing errors as semantic exit code 2.

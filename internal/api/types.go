@@ -137,13 +137,43 @@ type AssetDownloadResponse struct {
 
 // EstimateRequest aligns with POST /v1/open/estimate.
 type EstimateRequest struct {
-	Type            string `json:"type"`
-	Model           string `json:"model,omitempty"`
-	Channel         string `json:"channel,omitempty"`
-	Resolution      string `json:"resolution,omitempty"`
-	AspectRatio     string `json:"aspectRatio,omitempty"`
-	DurationSeconds int    `json:"durationSeconds,omitempty"`
-	Count           int    `json:"count,omitempty"`
+	Type                  string `json:"type"`
+	Model                 string `json:"model,omitempty"`
+	Channel               string `json:"channel,omitempty"`
+	Resolution            string `json:"resolution,omitempty"`
+	AspectRatio           string `json:"aspectRatio,omitempty"`
+	DurationSeconds       int    `json:"durationSeconds,omitempty"`
+	Count                 int    `json:"count,omitempty"`
+	AssetID               string `json:"assetId,omitempty"`
+	Provider              string `json:"provider,omitempty"`
+	SubtitleSource        string `json:"subtitleSource,omitempty"`
+	EraseOriginalSubtitle *bool  `json:"eraseOriginalSubtitle,omitempty"`
+	BurnSubtitle          *bool  `json:"burnSubtitle,omitempty"`
+	EnableLipsync         *bool  `json:"enableLipsync,omitempty"`
+}
+
+// AsyncAiTask aligns with GET /v1/ai-tasks/{id} used by PDP planning and other async LLM tasks.
+type AsyncAiTask struct {
+	ID           string          `json:"id"`
+	TaskType     string          `json:"taskType,omitempty"`
+	Status       string          `json:"status"`
+	Result       json.RawMessage `json:"result,omitempty"`
+	ErrorCode    string          `json:"errorCode,omitempty"`
+	ErrorMessage string          `json:"errorMessage,omitempty"`
+	CreatedAt    string          `json:"createdAt,omitempty"`
+	UpdatedAt    string          `json:"updatedAt,omitempty"`
+}
+
+func (t *AsyncAiTask) IsTerminal() bool {
+	if t == nil {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimSpace(t.Status)) {
+	case "SUCCEEDED", "FAILED", "CANCELLED", "COMPLETED":
+		return true
+	default:
+		return false
+	}
 }
 
 type EstimateResponse struct {
@@ -216,25 +246,49 @@ func (j *Job) IsTerminal() bool {
 
 // FirstAssetID extracts the primary output asset ID from Job.Result (or fallback Job.Outputs).
 func (j *Job) FirstAssetID() string {
-	if j == nil {
+	ids := j.AllAssetIDs()
+	if len(ids) == 0 {
 		return ""
 	}
-	if id := extractFirstAssetID(j.Result); id != "" {
-		return id
-	}
-	return extractFirstAssetID(j.Outputs)
+	return ids[0]
 }
 
-func extractFirstAssetID(raw json.RawMessage) string {
+// AllAssetIDs extracts all unique output asset IDs from Job.Result and Job.Outputs in deterministic order.
+func (j *Job) AllAssetIDs() []string {
+	if j == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	for _, id := range extractAllAssetIDs(j.Result) {
+		add(id)
+	}
+	for _, id := range extractAllAssetIDs(j.Outputs) {
+		add(id)
+	}
+	return out
+}
+
+func extractAllAssetIDs(raw json.RawMessage) []string {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
+		return nil
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(trimmed, &obj); err != nil || len(obj) == 0 {
-		return ""
+		return nil
 	}
-
+	var out []string
 	singleKeys := []string{
 		"assetId",
 		"videoAssetId",
@@ -244,10 +298,9 @@ func extractFirstAssetID(raw json.RawMessage) string {
 	}
 	for _, k := range singleKeys {
 		if id := anyToNonEmptyString(obj[k]); id != "" {
-			return id
+			out = append(out, id)
 		}
 	}
-
 	listKeys := []string{
 		"assetIds",
 		"imageAssetIds",
@@ -258,12 +311,11 @@ func extractFirstAssetID(raw json.RawMessage) string {
 		if items, ok := obj[k].([]any); ok {
 			for _, item := range items {
 				if id := anyToNonEmptyString(item); id != "" {
-					return id
+					out = append(out, id)
 				}
 			}
 		}
 	}
-
 	objectListKeys := []string{"assets", "outputs", "items"}
 	for _, k := range objectListKeys {
 		if items, ok := obj[k].([]any); ok {
@@ -273,15 +325,14 @@ func extractFirstAssetID(raw json.RawMessage) string {
 					continue
 				}
 				if id := anyToNonEmptyString(m["id"]); id != "" {
-					return id
-				}
-				if id := anyToNonEmptyString(m["assetId"]); id != "" {
-					return id
+					out = append(out, id)
+				} else if id := anyToNonEmptyString(m["assetId"]); id != "" {
+					out = append(out, id)
 				}
 			}
 		}
 	}
-	return ""
+	return out
 }
 
 func anyToNonEmptyString(v any) string {

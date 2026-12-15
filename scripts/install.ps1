@@ -82,6 +82,9 @@ try {
     try {
         Copy-Item -Path $binSrc -Destination $binDst -Force
         & $binDst version --output json | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installed pinepix.exe failed smoke check with exit code $LASTEXITCODE"
+        }
     } catch {
         if (Test-Path $backupPath) {
             Copy-Item -Path $backupPath -Destination $binDst -Force
@@ -90,26 +93,30 @@ try {
     }
 
     if (-not $NoSkills) {
-        $skillSrc = Join-Path $extractDir "skills\pinepix"
-        if (Test-Path $skillSrc) {
-            $targets = @(
-                (Join-Path $env:USERPROFILE ".agents\skills\pinepix")
-            )
-            foreach ($hostDir in @(".codex", ".claude", ".workbuddy")) {
-                $base = Join-Path $env:USERPROFILE $hostDir
-                if (Test-Path $base) {
-                    $targets += (Join-Path $base "skills\pinepix")
+        $skillsRoot = Join-Path $extractDir "skills"
+        if (Test-Path $skillsRoot) {
+            $skillDirs = Get-ChildItem -Path $skillsRoot -Directory | Where-Object { Test-Path (Join-Path $_.FullName "SKILL.md") }
+            foreach ($skillDir in $skillDirs) {
+                $skillName = $skillDir.Name
+                $targets = @(
+                    (Join-Path $env:USERPROFILE ".agents\skills\$skillName")
+                )
+                foreach ($hostDir in @(".codex", ".claude", ".workbuddy", ".cursor", ".gemini")) {
+                    $base = Join-Path $env:USERPROFILE $hostDir
+                    if (Test-Path $base) {
+                        $targets += (Join-Path $base "skills\$skillName")
+                    }
+                }
+                foreach ($dst in $targets) {
+                    $parent = Split-Path -Parent $dst
+                    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+                    if (Test-Path $dst) {
+                        Remove-Item -Path $dst -Recurse -Force
+                    }
+                    Copy-Item -Path $skillDir.FullName -Destination $dst -Recurse -Force
                 }
             }
-            foreach ($dst in $targets) {
-                $parent = Split-Path -Parent $dst
-                New-Item -ItemType Directory -Path $parent -Force | Out-Null
-                if (Test-Path $dst) {
-                    Remove-Item -Path $dst -Recurse -Force
-                }
-                Copy-Item -Path $skillSrc -Destination $dst -Recurse -Force
-            }
-            Write-Host "Installed pinepix skill into detected agent skill directories."
+            Write-Host "Installed PinePix skills into detected agent skill directories."
         }
     }
 

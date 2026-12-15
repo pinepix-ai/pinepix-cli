@@ -21,21 +21,33 @@ Options:
 EOF
 }
 
+require_arg() {
+  if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+    echo "Option $1 requires a value." >&2
+    usage >&2
+    exit 2
+  fi
+}
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version)
+      require_arg "$@"
       VERSION="$2"
       shift 2
       ;;
     --install-dir)
+      require_arg "$@"
       INSTALL_DIR="$2"
       shift 2
       ;;
     --repo)
+      require_arg "$@"
       REPO="$2"
       shift 2
       ;;
     --base-url)
+      require_arg "$@"
       BASE_URL="$2"
       shift 2
       ;;
@@ -141,6 +153,7 @@ ARCHIVE_URL="${BASE_URL}/${ARCHIVE_NAME}"
 CHECKSUMS_URL="${BASE_URL}/checksums.txt"
 
 LOCK_DIR="${TMPDIR:-/tmp}/pinepix-cli-install.lock"
+LOCK_ACQUIRED=0
 WORK_DIR=""
 BACKUP_BIN=""
 
@@ -148,7 +161,9 @@ cleanup() {
   if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
   fi
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  if [ "$LOCK_ACQUIRED" -eq 1 ]; then
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  fi
 }
 
 rollback() {
@@ -165,6 +180,7 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   echo "Another pinepix installation appears to be running (lock: ${LOCK_DIR})." >&2
   exit 1
 fi
+LOCK_ACQUIRED=1
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pinepix-install.XXXXXX")"
 
@@ -207,32 +223,42 @@ BACKUP_BIN=""
 link_skill() {
   local src_dir="$1"
   local target_parent="$2"
+  local skill_name="$3"
   mkdir -p "$target_parent"
-  ln -sfn "$src_dir" "${target_parent}/pinepix"
+  ln -sfn "$src_dir" "${target_parent}/${skill_name}"
 }
 
-if [ "$INSTALL_SKILLS" -eq 1 ] && [ -d "${WORK_DIR}/skills/pinepix" ]; then
-  SKILL_STORE="$HOME/.local/share/pinepix/skills/pinepix"
-  mkdir -p "$(dirname "$SKILL_STORE")"
-  rm -rf "$SKILL_STORE"
-  cp -R "${WORK_DIR}/skills/pinepix" "$SKILL_STORE"
+if [ "$INSTALL_SKILLS" -eq 1 ] && [ -d "${WORK_DIR}/skills" ]; then
+  SKILL_STORE_ROOT="$HOME/.local/share/pinepix/skills"
+  mkdir -p "$SKILL_STORE_ROOT"
+  for skill_src in "${WORK_DIR}/skills"/*; do
+    [ -d "$skill_src" ] || continue
+    [ -f "${skill_src}/SKILL.md" ] || continue
+    skill_name="$(basename "$skill_src")"
+    skill_dst="${SKILL_STORE_ROOT}/${skill_name}"
+    rm -rf "$skill_dst"
+    cp -R "$skill_src" "$skill_dst"
 
-  # Canonical open-skills location
-  link_skill "$SKILL_STORE" "$HOME/.agents/skills"
+    # Canonical open-skills location
+    link_skill "$skill_dst" "$HOME/.agents/skills" "$skill_name"
 
-  # Link into detected or existing agent host skill directories
-  for host_dir in "$HOME/.codex" "$HOME/.claude" "$HOME/.workbuddy"; do
-    if [ -d "$host_dir" ]; then
-      link_skill "$SKILL_STORE" "${host_dir}/skills"
-    fi
+    # Link into detected or existing agent host skill directories
+    for host_dir in "$HOME/.codex" "$HOME/.claude" "$HOME/.workbuddy" "$HOME/.cursor" "$HOME/.config/opencode" "$HOME/.gemini"; do
+      if [ -d "$host_dir" ]; then
+        link_skill "$skill_dst" "${host_dir}/skills" "$skill_name"
+      fi
+    done
+
+    case "$HOST_MARKER" in
+      codex)       link_skill "$skill_dst" "$HOME/.codex/skills" "$skill_name" ;;
+      claude_code) link_skill "$skill_dst" "$HOME/.claude/skills" "$skill_name" ;;
+      workbuddy)   link_skill "$skill_dst" "$HOME/.workbuddy/skills" "$skill_name" ;;
+      cursor)      link_skill "$skill_dst" "$HOME/.cursor/skills" "$skill_name" ;;
+      opencode)    link_skill "$skill_dst" "$HOME/.config/opencode/skills" "$skill_name" ;;
+      gemini_cli)  link_skill "$skill_dst" "$HOME/.gemini/skills" "$skill_name" ;;
+    esac
   done
-
-  case "$HOST_MARKER" in
-    codex)       link_skill "$SKILL_STORE" "$HOME/.codex/skills" ;;
-    claude_code) link_skill "$SKILL_STORE" "$HOME/.claude/skills" ;;
-    workbuddy)   link_skill "$SKILL_STORE" "$HOME/.workbuddy/skills" ;;
-  esac
-  echo "Linked pinepix skill from ${SKILL_STORE}." >&2
+  echo "Linked PinePix skills from ${SKILL_STORE_ROOT}." >&2
 fi
 
 echo "Installed pinepix ${TAG} to ${INSTALL_DIR}/pinepix" >&2

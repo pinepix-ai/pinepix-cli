@@ -405,7 +405,7 @@ func (c *Client) PollDeviceToken(ctx context.Context, deviceCode string) (*auth.
 	switch code {
 	case "authorization_pending", "device_authorization_pending":
 		return nil, &auth.DevicePollError{Code: "authorization_pending", Message: msg}
-	case "slow_down":
+	case "slow_down", "device_authorization_slow_down":
 		return nil, &auth.DevicePollError{Code: "slow_down", Message: msg}
 	case "expired_token", "device_code_expired":
 		return nil, &auth.DevicePollError{Code: "expired_token", Message: msg}
@@ -427,4 +427,34 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (*auth.D
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// LogoutDevice revokes the remote CLI refresh session.
+func (c *Client) LogoutDevice(ctx context.Context, refreshToken string) error {
+	if strings.TrimSpace(refreshToken) == "" {
+		return nil
+	}
+	_, err := c.DoJSON(ctx, http.MethodPost, "/v1/auth/device/logout", map[string]string{
+		"refreshToken": refreshToken,
+	}, nil, &RequestOptions{SkipAuth: true})
+	return err
+}
+
+// IsRetryablePollError reports whether a polling error is transient (network glitch or HTTP 5xx/429).
+func IsRetryablePollError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ce *exitcode.CodedError
+	if !errors.As(err, &ce) {
+		return false
+	}
+	switch ce.ErrCode {
+	case "NETWORK_ERROR", "RESPONSE_READ_ERROR", "REQUEST_TIMEOUT", "RATE_LIMITED":
+		return true
+	}
+	if strings.HasPrefix(ce.ErrCode, "HTTP_5") || ce.ErrCode == "HTTP_429" {
+		return true
+	}
+	return false
 }

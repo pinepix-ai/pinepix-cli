@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -128,18 +132,20 @@ func (a *App) newModelCmd() *cobra.Command {
 	}
 	listCmd.Flags().StringVar(&modelType, "type", "", "Filter by capability type: image | video | audio")
 
+	var skillOut string
 	skillCmd := &cobra.Command{
 		Use:   "skill <model-key>",
-		Short: "Fetch the latest schema and usage guidance for a specific model key",
+		Short: "Fetch the latest schema and render a dynamic Markdown skill guide for a specific model key",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			modelKey := strings.TrimSpace(args[0])
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			q.Set("model", args[0])
-			var resp any
+			q.Set("model", modelKey)
+			var resp map[string]any
 			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/open/capabilities", nil, &resp, &api.RequestOptions{
 				Query:    q,
 				SkipAuth: true,
@@ -147,12 +153,71 @@ func (a *App) newModelCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+			md := renderModelSkillMarkdown(modelKey, resp)
+			outPath := strings.TrimSpace(skillOut)
+			if outPath != "" {
+				if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+					return exitcode.Wrap(exitcode.GeneralError, "DIR_CREATE_ERROR", "failed creating directory for model skill", err)
+				}
+				if err := os.WriteFile(outPath, []byte(md), 0o644); err != nil {
+					return exitcode.Wrap(exitcode.GeneralError, "FILE_WRITE_ERROR", "failed writing model skill file", err)
+				}
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, map[string]any{
+				"model":        modelKey,
+				"writtenPath":  outPath,
+				"markdown":     md,
+				"capabilities": resp,
+			})
 		},
 	}
+	skillCmd.Flags().StringVar(&skillOut, "out", "", "Optional output path to save the rendered Markdown model skill document")
 
 	cmd.AddCommand(listCmd, skillCmd)
 	return cmd
+}
+
+func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("# PinePix Model Guide: `%s`\n\n", modelKey))
+	b.WriteString("Generated dynamically from `GET /v1/open/capabilities`.\n\n")
+	if models, ok := resp["models"].([]any); ok && len(models) > 0 {
+		if m, ok := models[0].(map[string]any); ok {
+			if name, _ := m["name"].(string); name != "" {
+				b.WriteString(fmt.Sprintf("- **Name**: %s\n", name))
+			}
+			if modality, _ := m["modality"].(string); modality != "" {
+				b.WriteString(fmt.Sprintf("- **Modality**: `%s`\n", modality))
+			}
+			if caps, ok := m["capabilities"].([]any); ok && len(caps) > 0 {
+				var capStrs []string
+				for _, c := range caps {
+					if s, ok := c.(string); ok {
+						capStrs = append(capStrs, "`"+s+"`")
+					}
+				}
+				if len(capStrs) > 0 {
+					b.WriteString("- **Capabilities**: " + strings.Join(capStrs, ", ") + "\n")
+				}
+			}
+			b.WriteString("\n## Example Invocation\n\n```bash\n")
+			modality, _ := m["modality"].(string)
+			switch strings.ToUpper(modality) {
+			case "VIDEO":
+				b.WriteString(fmt.Sprintf("pinepix estimate --type video --model %s --channel slow --duration 5 --output json\n", modelKey))
+				b.WriteString(fmt.Sprintf("pinepix video run --model %s --prompt \"...\" --duration 5 --channel slow --no-wait --output json\n", modelKey))
+			default:
+				b.WriteString(fmt.Sprintf("pinepix estimate --type image --model %s --resolution 1K --output json\n", modelKey))
+				b.WriteString(fmt.Sprintf("pinepix image run --model %s --prompt \"...\" --resolution 1K --output json\n", modelKey))
+			}
+			b.WriteString("```\n")
+		}
+	}
+	rawJSON, _ := json.MarshalIndent(resp, "", "  ")
+	b.WriteString("\n## Live Specification\n\n```json\n")
+	b.Write(rawJSON)
+	b.WriteString("\n```\n")
+	return b.String()
 }
 
 func normalizeLedgerScope(raw string) (string, error) {

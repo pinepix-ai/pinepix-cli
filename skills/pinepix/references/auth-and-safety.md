@@ -15,6 +15,8 @@ pinepix auth wait --device-code <deviceCode> --timeout 5m --output json
 - If `auth wait` exits `20` (`DEVICE_AUTH_WAIT_TIMEOUT`), resume with the **same** `--device-code`. Do not poll `auth account` in a loop.
 - If `auth wait` exits `11` (`DEVICE_CODE_EXPIRED` or `DEVICE_AUTHORIZATION_DENIED`), run `pinepix auth login` again.
 - Credentials are stored in the OS keychain (`go-keyring`) and never written to project files or config JSON.
+- On headless Linux/Docker/SSH without D-Bus Secret Service, either export `PINEPIX_API_KEY` directly per invocation or opt into `0600`-protected file storage via `export PINEPIX_CREDENTIAL_STORAGE=file`.
+- `pinepix auth logout --output json` revokes the remote OAuth CLI session (`POST /v1/auth/device/logout`) before deleting local credentials.
 
 ## Scoped API Key (CI / Headless Automation)
 
@@ -41,4 +43,4 @@ All billable `POST` commands support `--credit-ceiling <n>` (`X-Credit-Ceiling`)
 - List profiles: `pinepix auth list --output json`
 - Switch active profile: `pinepix auth use <profile> --output json`
 - One-off override: append `--profile <name>` to any command
-- Inspect remote workspace & team role: `pinepix auth account --output json`
+- Inspect remote workspace & team role: `pinepix auth account --output json`, `pinepix space info --output json`
