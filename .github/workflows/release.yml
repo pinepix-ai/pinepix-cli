@@ -64,6 +64,11 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
       - name: Download release archives directly from GitHub Release (0 Actions artifact storage)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
