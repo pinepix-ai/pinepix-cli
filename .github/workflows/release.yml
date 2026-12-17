@@ -4,12 +4,19 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Re-publish an existing GitHub Release tag (e.g. v0.2.0) to statics.pinepixai.com/cli"
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: ${{ github.event_name == 'push' }}
     runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
     steps:
       - uses: actions/checkout@v4
@@ -44,21 +51,9 @@ jobs:
             scripts/install.ps1 \
             --clobber
 
-      - name: Upload release bundle for CDN publishing
-        uses: actions/upload-artifact@v4
-        with:
-          name: pinepix-cli-dist
-          path: |
-            dist/pinepix_*.tar.gz
-            dist/pinepix_*.zip
-            dist/checksums.txt
-            dist/pinepix-skills.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-
   publish-cdn:
     needs: release
-    if: ${{ vars.CLI_STATICS_TENCENT_ROLE_ARN != '' }}
+    if: ${{ !cancelled() && (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && vars.CLI_STATICS_TENCENT_ROLE_ARN != '' }}
     environment: release
     runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
     permissions:
@@ -66,14 +61,24 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
         with:
-          name: pinepix-cli-dist
-          path: dist
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Download release archives directly from GitHub Release (0 Actions artifact storage)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          mkdir -p dist
+          gh release download "${RELEASE_TAG}" --dir dist --clobber \
+            --pattern 'pinepix_*.tar.gz' \
+            --pattern 'pinepix_*.zip' \
+            --pattern 'checksums.txt' \
+            --pattern 'pinepix-skills.tar.gz'
 
       - name: Publish release archives and installers to statics.pinepixai.com/cli
         env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           TENCENT_STATICS_ROLE_ARN: ${{ vars.CLI_STATICS_TENCENT_ROLE_ARN }}
           TENCENT_OIDC_PROVIDER: ${{ vars.TENCENT_OIDC_PROVIDER || 'github-actions' }}
-        run: node scripts/publish-cdn.mjs --tag "${GITHUB_REF_NAME}" --dist dist --scripts scripts
+        run: node scripts/publish-cdn.mjs --tag "${RELEASE_TAG}" --dist dist --scripts scripts
