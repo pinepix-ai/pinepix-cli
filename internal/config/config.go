@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	DefaultBaseURL     = "https://api.pinepix.ai"
+	DefaultBaseURL     = "https://api.pinepixai.com"
 	DefaultProfileName = "default"
 	EnvConfigPath      = "PINEPIX_CONFIG_PATH"
 	EnvBaseURL         = "PINEPIX_BASE_URL"

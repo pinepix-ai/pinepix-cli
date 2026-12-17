@@ -1,6 +1,9 @@
 [CmdletBinding()]
 param(
     [string]$Version = "latest",
+    [ValidateSet("cdn", "github")]
+    [string]$Source = "cdn",
+    [string]$CdnBaseUrl = "https://statics.pinepixai.com/cli",
     [string]$Repo = "pinepix-ai/pinepix-cli",
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\pinepix\bin"),
     [string]$BaseUrl = "",
@@ -8,6 +11,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($PSBoundParameters.ContainsKey("Repo") -and -not $PSBoundParameters.ContainsKey("Source")) {
+    $Source = "github"
+}
 
 function Resolve-Arch {
     $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
@@ -19,24 +26,37 @@ function Resolve-Arch {
 }
 
 function Resolve-VersionTag {
-    param([string]$Requested, [string]$Repository)
+    param([string]$Requested, [string]$DownloadSource, [string]$CdnBase, [string]$Repository)
     if ($Requested -ne "latest") {
         return $Requested
     }
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest"
-    if (-not $release.tag_name) {
-        throw "Unable to resolve latest release tag from $Repository"
+    if ($DownloadSource -eq "github") {
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -TimeoutSec 30
+        if (-not $release.tag_name) {
+            throw "Unable to resolve latest release tag from $Repository"
+        }
+        return $release.tag_name
     }
-    return $release.tag_name
+    $latestUrl = "$($CdnBase.TrimEnd('/'))/latest.txt"
+    $tag = (Invoke-RestMethod -Uri $latestUrl -TimeoutSec 30).ToString().Trim()
+    if ([string]::IsNullOrWhiteSpace($tag)) {
+        throw "Unable to resolve latest release tag from $latestUrl"
+    }
+    return $tag
 }
 
 $arch = Resolve-Arch
-$tag = Resolve-VersionTag -Requested $Version -Repository $Repo
+$tag = Resolve-VersionTag -Requested $Version -DownloadSource $Source -CdnBase $CdnBaseUrl -Repository $Repo
 $cleanVer = $tag.TrimStart("v")
 
 if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
-    $BaseUrl = "https://github.com/$Repo/releases/download/$tag"
+    if ($Source -eq "github") {
+        $BaseUrl = "https://github.com/$Repo/releases/download/$tag"
+    } else {
+        $BaseUrl = "$($CdnBaseUrl.TrimEnd('/'))/releases/$tag"
+    }
 }
+$BaseUrl = $BaseUrl.TrimEnd('/')
 
 $archiveName = "pinepix_${cleanVer}_windows_${arch}.zip"
 $archiveUrl = "$BaseUrl/$archiveName"
@@ -49,9 +69,9 @@ try {
     $archivePath = Join-Path $workDir $archiveName
     $checksumsPath = Join-Path $workDir "checksums.txt"
 
-    Write-Host "Downloading $archiveName..."
-    Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath
-    Invoke-WebRequest -Uri $checksumsUrl -OutFile $checksumsPath
+    Write-Host "Downloading $archiveName ($arch, source=$Source)..."
+    Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -TimeoutSec 120
+    Invoke-WebRequest -Uri $checksumsUrl -OutFile $checksumsPath -TimeoutSec 30
 
     $expectedLine = Get-Content $checksumsPath | Where-Object { $_ -match ("\s\*?" + [regex]::Escape($archiveName) + "$") } | Select-Object -First 1
     if (-not $expectedLine) {

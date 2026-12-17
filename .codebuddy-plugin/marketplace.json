@@ -1,7 +1,7 @@
 {
   "name": "pinepix-cli",
   "vendor": "PinePix",
-  "homepage": "https://pinepix.ai/cli",
+  "homepage": "https://www.pinepixai.com/cli",
   "version": "0.2.0",
   "description": "Official PinePix CLI and WorkBuddy/CodeBuddy skills for AI media generation, viral remakes, video translation, e-commerce PDP, and drama production.",
   "skills": [

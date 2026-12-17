@@ -22,6 +22,9 @@ func TestConfigStoreRoundTripAndPrecedence(t *testing.T) {
 	if cfg.ActiveProfile != DefaultProfileName {
 		t.Fatalf("expected default active profile, got %q", cfg.ActiveProfile)
 	}
+	if got := cfg.ResolveBaseURL("", DefaultProfileName); got != "https://api.pinepixai.com" {
+		t.Fatalf("expected default base URL https://api.pinepixai.com, got %q", got)
+	}
 
 	cfg.Profiles["staging"] = Profile{
 		Name:         "staging",

@@ -32,10 +32,48 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Package and upload skills tarball to GitHub Release
+      - name: Package and upload skills tarball and installers to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p dist
           tar -czf dist/pinepix-skills.tar.gz -C skills .
-          gh release upload "${GITHUB_REF_NAME}" dist/pinepix-skills.tar.gz --clobber
+          gh release upload "${GITHUB_REF_NAME}" \
+            dist/pinepix-skills.tar.gz \
+            scripts/install.sh \
+            scripts/install.ps1 \
+            --clobber
+
+      - name: Upload release bundle for CDN publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: pinepix-cli-dist
+          path: |
+            dist/pinepix_*.tar.gz
+            dist/pinepix_*.zip
+            dist/checksums.txt
+            dist/pinepix-skills.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-cdn:
+    needs: release
+    if: ${{ vars.CLI_STATICS_TENCENT_ROLE_ARN != '' }}
+    environment: release
+    runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinepix-cli-dist
+          path: dist
+
+      - name: Publish release archives and installers to statics.pinepixai.com/cli
+        env:
+          TENCENT_STATICS_ROLE_ARN: ${{ vars.CLI_STATICS_TENCENT_ROLE_ARN }}
+          TENCENT_OIDC_PROVIDER: ${{ vars.TENCENT_OIDC_PROVIDER || 'github-actions' }}
+        run: node scripts/publish-cdn.mjs --tag "${GITHUB_REF_NAME}" --dist dist --scripts scripts

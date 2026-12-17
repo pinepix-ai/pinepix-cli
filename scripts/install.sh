@@ -2,6 +2,9 @@
 set -euo pipefail
 
 REPO="${PINEPIX_CLI_REPO:-pinepix-ai/pinepix-cli}"
+CDN_BASE_URL="${PINEPIX_CDN_BASE_URL:-https://statics.pinepixai.com/cli}"
+SOURCE="${PINEPIX_CLI_SOURCE:-cdn}"
+SOURCE_EXPLICIT=0
 VERSION="${PINEPIX_CLI_VERSION:-latest}"
 INSTALL_DIR="${PINEPIX_INSTALL_DIR:-$HOME/.local/bin}"
 BASE_URL="${PINEPIX_DOWNLOAD_BASE_URL:-}"
@@ -14,8 +17,9 @@ Usage: install.sh [options]
 Options:
   --version <vX.Y.Z|latest>  Release version to install (default: latest)
   --install-dir <path>       Target binary directory (default: ~/.local/bin)
-  --repo <owner/repo>        GitHub repository (default: pinepix-ai/pinepix-cli)
-  --base-url <url>           Override release download base URL
+  --source <cdn|github>      Download source: official CDN or GitHub Releases (default: cdn)
+  --repo <owner/repo>        GitHub repository when using --source github (default: pinepix-ai/pinepix-cli)
+  --base-url <url>           Override release download base URL directly
   --no-skills                Install only the pinepix binary without linking skills
   -h, --help                 Show this help message
 EOF
@@ -41,9 +45,18 @@ while [ "$#" -gt 0 ]; do
       INSTALL_DIR="$2"
       shift 2
       ;;
+    --source)
+      require_arg "$@"
+      SOURCE="$2"
+      SOURCE_EXPLICIT=1
+      shift 2
+      ;;
     --repo)
       require_arg "$@"
       REPO="$2"
+      if [ "$SOURCE_EXPLICIT" -eq 0 ]; then
+        SOURCE="github"
+      fi
       shift 2
       ;;
     --base-url)
@@ -128,13 +141,29 @@ resolve_version() {
     echo "$VERSION"
     return
   fi
-  local api_url="https://api.github.com/repos/${REPO}/releases/latest"
-  local tag
-  tag="$(curl -fsSL "$api_url" | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-  if [ -z "$tag" ]; then
-    echo "Failed to resolve latest release tag from ${api_url}; pass --version vX.Y.Z explicitly." >&2
-    exit 1
-  fi
+  local tag=""
+  case "$SOURCE" in
+    cdn)
+      local latest_url="${CDN_BASE_URL%/}/latest.txt"
+      tag="$(curl -fsSL --connect-timeout 10 --max-time 30 "$latest_url" | tr -d '[:space:]')"
+      if [ -z "$tag" ]; then
+        echo "Failed to resolve latest release tag from ${latest_url}; pass --version vX.Y.Z explicitly." >&2
+        exit 1
+      fi
+      ;;
+    github)
+      local api_url="https://api.github.com/repos/${REPO}/releases/latest"
+      tag="$(curl -fsSL --connect-timeout 10 --max-time 30 "$api_url" | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+      if [ -z "$tag" ]; then
+        echo "Failed to resolve latest release tag from ${api_url}; pass --version vX.Y.Z explicitly." >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "Unsupported --source: ${SOURCE} (expected cdn or github)" >&2
+      exit 2
+      ;;
+  esac
   echo "$tag"
 }
 
@@ -145,8 +174,13 @@ TAG="$(resolve_version)"
 CLEAN_VER="${TAG#v}"
 
 if [ -z "$BASE_URL" ]; then
-  BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+  if [ "$SOURCE" = "github" ]; then
+    BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+  else
+    BASE_URL="${CDN_BASE_URL%/}/releases/${TAG}"
+  fi
 fi
+BASE_URL="${BASE_URL%/}"
 
 ARCHIVE_NAME="pinepix_${CLEAN_VER}_${OS}_${ARCH}.tar.gz"
 ARCHIVE_URL="${BASE_URL}/${ARCHIVE_NAME}"
@@ -184,9 +218,9 @@ LOCK_ACQUIRED=1
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pinepix-install.XXXXXX")"
 
-echo "Downloading ${ARCHIVE_NAME} (${OS}/${ARCH}, host=${HOST_MARKER})..." >&2
-curl -fsSL "$ARCHIVE_URL" -o "${WORK_DIR}/${ARCHIVE_NAME}"
-curl -fsSL "$CHECKSUMS_URL" -o "${WORK_DIR}/checksums.txt"
+echo "Downloading ${ARCHIVE_NAME} (${OS}/${ARCH}, host=${HOST_MARKER}, source=${SOURCE})..." >&2
+curl -fsSL --connect-timeout 10 --max-time 120 "$ARCHIVE_URL" -o "${WORK_DIR}/${ARCHIVE_NAME}"
+curl -fsSL --connect-timeout 10 --max-time 30 "$CHECKSUMS_URL" -o "${WORK_DIR}/checksums.txt"
 
 EXPECTED_SHA="$(awk -v f="$ARCHIVE_NAME" '$2 == f || $2 == ("*" f) { print $1; exit }' "${WORK_DIR}/checksums.txt")"
 if [ -z "$EXPECTED_SHA" ]; then
