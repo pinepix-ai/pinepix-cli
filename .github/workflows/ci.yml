@@ -56,10 +56,10 @@ jobs:
             echo "shellcheck not installed on runner; bash -n syntax check passed"
           fi
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
       - name: Test CDN publish script
-        run: |
-          if command -v node >/dev/null 2>&1; then
-            node --test scripts/publish-cdn.test.mjs
-          else
-            echo "node not installed on runner; skipping publish-cdn unit tests"
-          fi
+        run: node --test scripts/publish-cdn.test.mjs
