@@ -26,6 +26,7 @@ func (a *App) newAuthCmd() *cobra.Command {
 	cmd.AddCommand(
 		a.newAuthLoginCmd(),
 		a.newAuthWaitCmd(),
+		a.newAuthStatusCmd(),
 		a.newAuthSetKeyCmd(),
 		a.newAuthListCmd(),
 		a.newAuthUseCmd(),
@@ -38,9 +39,10 @@ func (a *App) newAuthCmd() *cobra.Command {
 
 func (a *App) newAuthLoginCmd() *cobra.Command {
 	var (
-		noBrowser   bool
-		deviceLabel string
-		scopes      []string
+		noBrowser    bool
+		deviceLabel  string
+		hostPlatform string
+		scopes       []string
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -57,10 +59,15 @@ func (a *App) newAuthLoginCmd() *cobra.Command {
 			if strings.TrimSpace(deviceLabel) == "" {
 				deviceLabel = auth.DefaultDeviceLabel()
 			}
+			resolvedHost := normalizeHostPlatform(hostPlatform)
+			if resolvedHost == "" {
+				resolvedHost = auth.DetectHostPlatformFromLookup(a.getenv)
+			}
+			client.HostPlatform = resolvedHost
 
 			resp, meta, err := client.StartDeviceAuth(cmd.Context(), auth.DeviceCodeRequest{
 				ClientName:   "pinepix-cli",
-				HostPlatform: auth.DetectHostPlatformFromLookup(a.getenv),
+				HostPlatform: resolvedHost,
 				DeviceLabel:  deviceLabel,
 				Scopes:       scopes,
 			})
@@ -103,7 +110,92 @@ func (a *App) newAuthLoginCmd() *cobra.Command {
 
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "Print verification URL to stderr without launching a browser")
 	cmd.Flags().StringVar(&deviceLabel, "device-label", "", "Custom device label shown on the Web approval page")
+	cmd.Flags().StringVar(&hostPlatform, "host", "", "Override detected agent host platform (e.g. claude-code, codex, workbuddy, cursor)")
 	cmd.Flags().StringSliceVar(&scopes, "scopes", defaultOAuthScopes, "OAuth scopes to request")
+	return cmd
+}
+
+func normalizeHostPlatform(raw string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return ""
+	}
+	return strings.ReplaceAll(trimmed, "-", "_")
+}
+
+func (a *App) newAuthStatusCmd() *cobra.Command {
+	var verify bool
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Inspect local authentication state for the active profile (optionally verify remotely)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			profile, baseURL, cfg, err := a.resolveProfileAndBaseURL()
+			if err != nil {
+				return err
+			}
+
+			p := cfg.Profiles[profile]
+			explicitProfile := strings.TrimSpace(a.flags.Profile) != ""
+			status := map[string]any{
+				"authenticated": false,
+				"profile":       profile,
+				"baseUrl":       baseURL,
+				"source":        "none",
+				"authType":      p.AuthType,
+				"accountLabel":  p.AccountLabel,
+			}
+
+			if !explicitProfile && strings.TrimSpace(a.getenv(auth.EnvAPIKey)) != "" {
+				status["authenticated"] = true
+				status["source"] = "env_api_key"
+				status["authType"] = auth.AuthTypeAPIKey
+				status["keyPrefix"] = maskAPIKey(strings.TrimSpace(a.getenv(auth.EnvAPIKey)))
+			} else if !explicitProfile && strings.TrimSpace(a.getenv(auth.EnvAccessToken)) != "" {
+				status["authenticated"] = true
+				status["source"] = "env_access_token"
+				status["authType"] = auth.AuthTypeOAuth
+			} else if a.CredStore != nil {
+				creds, getErr := a.CredStore.Get(profile)
+				if getErr == nil && creds != nil && creds.BearerToken() != "" {
+					status["authenticated"] = true
+					status["source"] = "keychain"
+					status["authType"] = creds.AuthType
+					if len(creds.Scopes) > 0 {
+						status["scopes"] = creds.Scopes
+					}
+					if !creds.ExpiresAt.IsZero() {
+						status["expiresAt"] = creds.ExpiresAt.UTC().Format(time.RFC3339)
+						status["expired"] = creds.IsExpired(a.clock().Now(), 0)
+					}
+					if creds.AuthType == auth.AuthTypeAPIKey && creds.APIKey != "" {
+						status["keyPrefix"] = maskAPIKey(creds.APIKey)
+					}
+				} else if getErr != nil && !errors.Is(getErr, auth.ErrNotFound) {
+					return exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed reading credentials from keychain", getErr)
+				}
+			}
+
+			if verify {
+				client, _, cErr := a.newAPIClient()
+				if cErr != nil {
+					return cErr
+				}
+				var info api.UserProfile
+				meta, reqErr := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/me", nil, &info, nil)
+				if reqErr != nil {
+					return reqErr
+				}
+				status["authenticated"] = true
+				status["verified"] = true
+				status["account"] = info
+				return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, status)
+			}
+
+			return a.emitSuccess(cmd.CommandPath(), profile, "", status)
+		},
+	}
+	cmd.Flags().BoolVar(&verify, "verify", false, "Verify credentials remotely via GET /v1/me")
 	return cmd
 }
 

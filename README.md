@@ -36,7 +36,7 @@ make cross-check  # 校验 6 端 CGO_ENABLED=0 静态交叉编译
 ```text
 pinepix
 ├── version / briefing / schema [command...]
-├── auth      login | wait | set-key | list | use | rename | logout | account
+├── auth      login | wait | status | set-key | list | use | rename | logout | account
 ├── credits   summary | ledger
 ├── model     list | skill
 ├── media     stage

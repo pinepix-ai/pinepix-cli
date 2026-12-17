@@ -67,8 +67,22 @@ var registry = map[string]CommandSchema{
 			{Name: "no-browser", Type: "boolean", Default: false, Description: "Do not auto-open the system browser."},
 			{Name: "scopes", Type: "string[]", Default: []string{"account:read", "media:read", "media:write", "project:write"}, Description: "Requested minimal OAuth scopes."},
 			{Name: "device-label", Type: "string", Description: "Human-readable label shown on the Web approval page."},
+			{Name: "host", Type: "string", Description: "Override auto-detected agent host platform (e.g. claude-code, codex, workbuddy, cursor)."},
 		},
 		Example: "pinepix auth login --no-browser --output json",
+	},
+	"auth status": {
+		Command:     "auth status",
+		Summary:     "Check local credential status for the active profile and optionally verify remotely via GET /v1/me.",
+		Endpoint:    "GET /v1/me",
+		Mutates:     false,
+		Billable:    false,
+		SupportsDry: false,
+		ExitCodes:   []int{0, 1, 11},
+		Params: []ParamSchema{
+			{Name: "verify", Type: "boolean", Default: false, Description: "Verify active credentials against GET /v1/me."},
+		},
+		Example: "pinepix auth status --output json",
 	},
 	"auth wait": {
 		Command:     "auth wait",

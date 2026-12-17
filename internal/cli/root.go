@@ -9,10 +9,12 @@ import (
 
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 	"github.com/pinepix-ai/pinepix-cli/internal/output"
+	"github.com/pinepix-ai/pinepix-cli/internal/version"
 )
 
 func (a *App) NewRootCmd() *cobra.Command {
 	a.flags = GlobalFlags{Output: string(output.FormatJSON)}
+	var showVersion bool
 
 	root := &cobra.Command{
 		Use:           "pinepix",
@@ -29,7 +31,15 @@ func (a *App) NewRootCmd() *cobra.Command {
 			}
 			return nil
 		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if showVersion {
+				return a.emitSuccess("pinepix version", "", "", version.Get())
+			}
+			return cmd.Help()
+		},
 	}
+
+	root.Flags().BoolVarP(&showVersion, "version", "V", false, "Print CLI version and build metadata")
 
 	pf := root.PersistentFlags()
 	pf.StringVarP(&a.flags.Output, "output", "o", string(output.FormatJSON), "Output format: json | pretty")

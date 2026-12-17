@@ -921,3 +921,88 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 }
+
+func TestRootVersionFlagAndAuthStatusAndHostOverride(t *testing.T) {
+	var receivedHost string
+	var receivedHostHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/auth/device/code":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			receivedHost, _ = body["hostPlatform"].(string)
+			receivedHostHeader = r.Header.Get("X-Agent-Host")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{
+					"deviceCode":              "dev-host-1",
+					"userCode":                "HOST-1234",
+					"verificationUri":         "https://www.pinepixai.com/auth/device",
+					"verificationUriComplete": "https://www.pinepixai.com/auth/device?user_code=HOST-1234",
+					"expiresIn":               600,
+					"interval":                5,
+				},
+			})
+		case "/v1/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{
+					"id":       "42",
+					"nickname": "Aze",
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, _, _ := newTestApp(t, srv.URL)
+	app.Getenv = func(string) string { return "" }
+
+	// 1. Root --version flag emits valid JSON envelope.
+	if code := app.Execute(context.Background(), []string{"--version"}); code != exitcode.OK {
+		t.Fatalf("--version failed: code=%d out=%s", code, out.String())
+	}
+	var verEnv map[string]any
+	if err := json.Unmarshal(out.Bytes(), &verEnv); err != nil || verEnv["ok"] != true {
+		t.Fatalf("unexpected --version envelope: %s err=%v", out.String(), err)
+	}
+
+	// 2. auth status when logged out reports authenticated=false with exit 0.
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"auth", "status"}); code != exitcode.OK {
+		t.Fatalf("auth status (logged out) failed: code=%d out=%s", code, out.String())
+	}
+	var statusEnv struct {
+		OK   bool           `json:"ok"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &statusEnv); err != nil || !statusEnv.OK || statusEnv.Data["authenticated"] != false || statusEnv.Data["source"] != "none" {
+		t.Fatalf("unexpected logged-out auth status: %s err=%v", out.String(), err)
+	}
+
+	// 3. auth login --host claude-code normalizes and overrides HostPlatform.
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"auth", "login", "--no-browser", "--host", "claude-code"}); code != exitcode.OK {
+		t.Fatalf("auth login --host failed: code=%d out=%s", code, out.String())
+	}
+	if receivedHost != "claude_code" || receivedHostHeader != "claude_code" {
+		t.Fatalf("expected normalized host claude_code, got body=%q header=%q", receivedHost, receivedHostHeader)
+	}
+
+	// 4. auth status --verify with stored API key validates against /v1/me.
+	if err := app.CredStore.Set("default", &auth.Credentials{
+		AuthType: auth.AuthTypeAPIKey,
+		APIKey:   "pk_live_status_verify_1234",
+	}); err != nil {
+		t.Fatalf("CredStore.Set: %v", err)
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"auth", "status", "--verify"}); code != exitcode.OK {
+		t.Fatalf("auth status --verify failed: code=%d out=%s", code, out.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &statusEnv); err != nil || statusEnv.Data["authenticated"] != true || statusEnv.Data["verified"] != true || statusEnv.Data["source"] != "keychain" {
+		t.Fatalf("unexpected verified auth status: %s err=%v", out.String(), err)
+	}
+}
