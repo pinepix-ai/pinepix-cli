@@ -18,7 +18,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 
 	root := &cobra.Command{
 		Use:           "pinepix",
-		Short:         "PinePix Agent-First CLI for AI media generation and vertical creative workflows",
+		Short:         "Pine Pix Agent-First CLI for AI media generation and vertical creative workflows",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -46,7 +46,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf.StringVar(&a.flags.JQ, "jq", "", "Filter JSON output using a gojq expression")
 	pf.BoolVar(&a.flags.DryRun, "dry-run", false, "Validate inputs without mutating remote state or spending credits")
 	pf.StringVar(&a.flags.Profile, "profile", "", "Override active profile name")
-	pf.StringVar(&a.flags.BaseURL, "base-url", "", "Override PinePix API base URL")
+	pf.StringVar(&a.flags.BaseURL, "base-url", "", "Override Pine Pix API base URL")
 	pf.Int64Var(&a.flags.CreditCeiling, "credit-ceiling", 0, "Maximum approved credits for billable commands (X-Credit-Ceiling)")
 	pf.StringVar(&a.flags.IdempotencyKey, "idempotency-key", "", "Explicit idempotency key for safe retries and exit-10 resumption")
 

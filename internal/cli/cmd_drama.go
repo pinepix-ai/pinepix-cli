@@ -52,7 +52,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 			}
 
 			readmePath := filepath.Join(initDir, "README.md")
-			readmeContent := fmt.Sprintf("# %s\n\nPinePix local drama workspace (local source of truth synced with `/v1/drama`).\n\n- `story/`: source scripts and synced `episode-XX.json` scripts\n- `cast/`: synced `bible.json` (worldview, character sheets, style anchors)\n- `shots/`: synced `episode-XX.json` storyboards and shot prompts\n- `out/`: rendered media outputs\n- `old/`: archived previous snapshots and renders (never overwritten)\n", initTitle)
+			readmeContent := fmt.Sprintf("# %s\n\nPine Pix local drama workspace (local source of truth synced with `/v1/drama`).\n\n- `story/`: source scripts and synced `episode-XX.json` scripts\n- `cast/`: synced `bible.json` (worldview, character sheets, style anchors)\n- `shots/`: synced `episode-XX.json` storyboards and shot prompts\n- `out/`: rendered media outputs\n- `old/`: archived previous snapshots and renders (never overwritten)\n", initTitle)
 			if err := os.WriteFile(readmePath, []byte(readmeContent), 0o644); err != nil {
 				return exitcode.Wrap(exitcode.GeneralError, "FILE_WRITE_ERROR", "failed writing drama README.md", err)
 			}

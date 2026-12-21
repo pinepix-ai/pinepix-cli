@@ -22,7 +22,7 @@ import (
 func (a *App) newJobCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "job",
-		Short: "Inspect, watch, cancel, and download asynchronous PinePix jobs",
+		Short: "Inspect, watch, cancel, and download asynchronous Pine Pix jobs",
 	}
 
 	cmd.AddCommand(

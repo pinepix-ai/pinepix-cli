@@ -136,7 +136,7 @@ try {
                     Copy-Item -Path $skillDir.FullName -Destination $dst -Recurse -Force
                 }
             }
-            Write-Host "Installed PinePix skills into detected agent skill directories."
+            Write-Host "Installed Pine Pix skills into detected agent skill directories."
         }
     }
 

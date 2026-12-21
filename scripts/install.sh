@@ -292,7 +292,7 @@ if [ "$INSTALL_SKILLS" -eq 1 ] && [ -d "${WORK_DIR}/skills" ]; then
       gemini_cli)  link_skill "$skill_dst" "$HOME/.gemini/skills" "$skill_name" ;;
     esac
   done
-  echo "Linked PinePix skills from ${SKILL_STORE_ROOT}." >&2
+  echo "Linked Pine Pix skills from ${SKILL_STORE_ROOT}." >&2
 fi
 
 echo "Installed pinepix ${TAG} to ${INSTALL_DIR}/pinepix" >&2

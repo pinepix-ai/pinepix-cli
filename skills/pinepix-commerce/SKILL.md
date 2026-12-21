@@ -1,14 +1,14 @@
 ---
 name: pinepix-commerce
 description: >-
-  Run PinePix e-commerce and social growth media pipelines via CLI: viral-video
+  Run Pine Pix e-commerce and social growth media pipelines via CLI: viral-video
   managed remakes, fast and multi-speaker video translation with lip-sync, and
   structured product detail page (PDP) visual planning and batch generation.
   Use when the user asks to remake a viral product video, localize videos into
   other languages, or generate an e-commerce PDP image set.
 ---
 
-# PinePix Commerce & Social Pipelines Skill
+# Pine Pix Commerce & Social Pipelines Skill
 
 Use this skill together with the core `pinepix` CLI (`--output json` on every call). Always stage local files first (`pinepix media stage ...`) and respect exit codes (`10` = ask human for credit ceiling approval, `11` = login, `13` = stop on balance/policy block, `20` = resume polling without resubmitting).
 

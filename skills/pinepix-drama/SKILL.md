@@ -2,12 +2,12 @@
 name: pinepix-drama
 description: >-
   Manage multi-episode AI drama and comic-drama workspaces using local Markdown
-  and JSON files as source of truth synced with PinePix (/v1/drama): scaffold
+  and JSON files as source of truth synced with Pine Pix (/v1/drama): scaffold
   workspaces, register scripts, diff and push bible/script/storyboard edits,
   confirm phase budgets, and export finished episodes.
 ---
 
-# PinePix Drama Workspace Skill
+# Pine Pix Drama Workspace Skill
 
 Use this skill for multi-episode drama / comic-drama production with `pinepix drama` (`--output json` always).
 

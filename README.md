@@ -1,6 +1,6 @@
 # pinepix-cli
 
-PinePix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（设计方案见 `pinepix-ai/pinepix-server#460`）。
+Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（设计方案见 `pinepix-ai/pinepix-server#460`）。
 
 ## 定位与核心特性
 

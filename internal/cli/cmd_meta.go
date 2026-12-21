@@ -26,7 +26,7 @@ func (a *App) newVersionCmd() *cobra.Command {
 func (a *App) newBriefingCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "briefing",
-		Short: "Fetch live PinePix briefing: default models, slow-channel discounts, and CLI version hints",
+		Short: "Fetch live Pine Pix briefing: default models, slow-channel discounts, and CLI version hints",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, profile, err := a.newAPIClient()

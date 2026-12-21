@@ -2,12 +2,12 @@
 name: pinepix
 description: >-
   Generate images, videos, speech, viral-video remakes, video translations, and
-  e-commerce PDP visuals via the PinePix CLI. Use when the user asks to create,
-  edit, translate, remake, or batch-render media with PinePix, inspect PinePix
-  credits/models/jobs, or stage local files for PinePix generation.
+  e-commerce PDP visuals via the Pine Pix CLI. Use when the user asks to create,
+  edit, translate, remake, or batch-render media with Pine Pix, inspect Pine Pix
+  credits/models/jobs, or stage local files for Pine Pix generation.
 ---
 
-# PinePix CLI Skill
+# Pine Pix CLI Skill
 
 Use the `pinepix` single-binary CLI with `--output json` for every command. `stdout` returns one structured JSON envelope (`schemaVersion: "1"`); `stderr` carries links, progress, and diagnostics.
 
