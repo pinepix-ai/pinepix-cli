@@ -16,6 +16,7 @@ const (
 	EnvConfigPath      = "PINEPIX_CONFIG_PATH"
 	EnvBaseURL         = "PINEPIX_BASE_URL"
 	EnvProfile         = "PINEPIX_PROFILE"
+	EnvTaskKey         = "PINEPIX_TASK"
 )
 
 // Profile stores non-sensitive metadata for a named CLI profile.

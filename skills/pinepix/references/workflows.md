@@ -39,7 +39,8 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 
 - **Managed viral-video remake**: `pinepix remake quote --source-asset <vidId> --output json` -> `pinepix remake run --source-asset <vidId> --product-id <prodId> --language en --country US --credit-ceiling <n> --output json` -> `pinepix remake status <remakeId> --output json`.
 - **Fast / multi-speaker video translation**: `pinepix translate quote --video <vidId> --burn-subtitle --output json` -> `pinepix translate run --video <vidId> --target-lang en --burn-subtitle --no-wait --output json` (or `pinepix translate multi create` + `confirm` for multi-speaker review).
-- **E-commerce PDP planning**: `pinepix pdp plan --product-name "<name>" --product-image <img1>,<img2> --selling-point "<pt>" --output json` (auto-polls `/v1/ai-tasks/{id}`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json`.
+- **E-commerce PDP planning**: `pinepix pdp plan --product-name "<name>" --product-image <img1>,<img2> --selling-point "<pt>" --output json` (auto-polls `/v1/ai-tasks/{id}`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json` (async `/v1/ai-tasks/{id}`; `--no-wait` returns immediately; `--clean-base` sets `cleanBaseMode`).
+- **Multi-step billing attribution**: pass `--task remake:2026-12-21/u-1` (or `PINEPIX_TASK`) on each mutating command, then `pinepix task billing remake:2026-12-21/u-1 --output json`.
 
 ## FlowCanvas Bidirectional Sync & Team Space
 

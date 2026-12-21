@@ -145,7 +145,7 @@ func (a *App) newRemakeCmd() *cobra.Command {
 		},
 	}
 	runCmd.Flags().StringVar(&sourceAsset, "source-asset", "", "Staged reference video asset ID (maps to sourceAssetId)")
-	runCmd.Flags().StringVar(&douyinText, "douyin", "", "Douyin share text, URL, or video ID (maps to douyinText)")
+	runCmd.Flags().StringVar(&douyinText, "douyin", "", "Douyin / TikTok share text, URL, or video ID (maps to douyinText)")
 	runCmd.Flags().StringVar(&title, "title", "", "Optional remake project title")
 	runCmd.Flags().StringVar(&productID, "product-id", "", "Optional product library ID to promote")
 	runCmd.Flags().StringVar(&targetCountry, "country", "", "Optional target market country code (e.g. US, JP)")
@@ -613,7 +613,7 @@ func (a *App) newPDPCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
-			return a.submitAsyncAiTask(cmd.Context(), cmd.CommandPath(), "/v1/product-plans/jobs", payload, noWait, interval, timeout)
+			return a.submitAsyncAiTask(cmd.Context(), cmd.CommandPath(), "/v1/product-plans/jobs", payload, noWait, interval, timeout, false)
 		},
 	}
 	planCmd.Flags().StringVar(&productID, "product-id", "", "Existing product library ID")
@@ -637,11 +637,15 @@ func (a *App) newPDPCmd() *cobra.Command {
 		aspectRatio string
 		refs        []string
 		skipReady   bool
+		cleanBase   bool
 		genExtra    string
+		genNoWait   bool
+		genTimeout  time.Duration
+		genInterval time.Duration
 	)
 	genCmd := &cobra.Command{
 		Use:   "generate",
-		Short: "Batch-generate PDP visual assets via POST /v1/product-plans/{planId}/generate-batch",
+		Short: "Batch-generate PDP visual assets via POST /v1/product-plans/{planId}/generate-batch-jobs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(planID) == "" {
@@ -666,11 +670,15 @@ func (a *App) newPDPCmd() *cobra.Command {
 			if cmd.Flags().Changed("skip-ready") {
 				payload["skipReady"] = skipReady
 			}
+			if cmd.Flags().Changed("clean-base") {
+				payload["cleanBaseMode"] = cleanBase
+			}
 			if err := mergeExtraJSON(payload, genExtra); err != nil {
 				return err
 			}
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
-				"/v1/product-plans/"+url.PathEscape(strings.TrimSpace(planID))+"/generate-batch", payload, true)
+			return a.submitAsyncAiTask(cmd.Context(), cmd.CommandPath(),
+				"/v1/product-plans/"+url.PathEscape(strings.TrimSpace(planID))+"/generate-batch-jobs",
+				payload, genNoWait, genInterval, genTimeout, true)
 		},
 	}
 	genCmd.Flags().StringVar(&planID, "plan-id", "", "Product plan ID")
@@ -680,7 +688,11 @@ func (a *App) newPDPCmd() *cobra.Command {
 	genCmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "", "Output aspect ratio")
 	genCmd.Flags().StringSliceVar(&refs, "ref", nil, "Extra reference image asset IDs")
 	genCmd.Flags().BoolVar(&skipReady, "skip-ready", true, "Skip items that already have generated images")
+	genCmd.Flags().BoolVar(&cleanBase, "clean-base", false, "Generate clean-base images without overlaid marketing copy")
 	genCmd.Flags().StringVar(&genExtra, "extra", "", "Additional JSON fields for BatchGeneratePlanItemsRequest")
+	genCmd.Flags().BoolVar(&genNoWait, "no-wait", false, "Return immediately with AsyncAiTask ID without polling")
+	genCmd.Flags().DurationVar(&genTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
+	genCmd.Flags().DurationVar(&genInterval, "interval", 3*time.Second, "Polling interval")
 
 	cmd.AddCommand(listCmd, getCmd, planCmd, genCmd)
 	return cmd
@@ -891,14 +903,18 @@ func (a *App) submitIdempotentAction(
 		ceiling = a.creditCeilingPtr()
 	}
 	if a.flags.DryRun {
-		return a.emitSuccess(cmdPath, profile, "", map[string]any{
+		dry := map[string]any{
 			"dryRun":         true,
 			"method":         method,
 			"endpoint":       endpoint,
 			"idempotencyKey": idemKey,
 			"creditCeiling":  ceiling,
 			"payload":        payload,
-		})
+		}
+		if client.TaskKey != "" {
+			dry["taskKey"] = client.TaskKey
+		}
+		return a.emitSuccess(cmdPath, profile, "", dry)
 	}
 	var resp any
 	meta, err := client.DoJSON(ctx, method, endpoint, payload, &resp, &api.RequestOptions{
@@ -924,6 +940,7 @@ func (a *App) submitAsyncAiTask(
 	payload map[string]any,
 	noWait bool,
 	pollInterval, waitTimeout time.Duration,
+	includeCeiling bool,
 ) error {
 	client, profile, err := a.newAPIClient()
 	if err != nil {
@@ -933,17 +950,29 @@ func (a *App) submitAsyncAiTask(
 	if idemKey == "" {
 		idemKey = "idem-" + uuid.NewString()
 	}
+	var ceiling *int64
+	if includeCeiling {
+		ceiling = a.creditCeilingPtr()
+	}
 	if a.flags.DryRun {
-		return a.emitSuccess(cmdPath, profile, "", map[string]any{
+		dry := map[string]any{
 			"dryRun":         true,
 			"endpoint":       endpoint,
 			"idempotencyKey": idemKey,
 			"payload":        payload,
-		})
+		}
+		if includeCeiling {
+			dry["creditCeiling"] = ceiling
+		}
+		if client.TaskKey != "" {
+			dry["taskKey"] = client.TaskKey
+		}
+		return a.emitSuccess(cmdPath, profile, "", dry)
 	}
 	var task api.AsyncAiTask
 	meta, err := client.DoJSON(ctx, http.MethodPost, endpoint, payload, &task, &api.RequestOptions{
 		IdempotencyKey: idemKey,
+		CreditCeiling:  ceiling,
 	})
 	if err != nil {
 		return err

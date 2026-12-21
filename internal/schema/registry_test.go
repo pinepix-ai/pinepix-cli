@@ -39,6 +39,29 @@ func TestSchemaRegistryIntegrity(t *testing.T) {
 	if dub, ok := Lookup([]string{"voice", "dub"}); !ok || dub.Endpoint != "POST /v1/videos/dub" {
 		t.Fatalf("expected voice dub schema targeting POST /v1/videos/dub, got ok=%t schema=%+v", ok, dub)
 	}
+	pdpGen, ok := Lookup([]string{"pdp", "generate"})
+	if !ok || pdpGen.Endpoint != "POST /v1/product-plans/{planId}/generate-batch-jobs" {
+		t.Fatalf("expected pdp generate schema targeting generate-batch-jobs, got ok=%t schema=%+v", ok, pdpGen)
+	}
+	if !hasParam(pdpGen, "clean-base") || !hasParam(pdpGen, "no-wait") || !hasParam(pdpGen, "timeout") || !hasParam(pdpGen, "interval") {
+		t.Fatalf("expected pdp generate schema to document clean-base/no-wait/timeout/interval")
+	}
+	hasExit20 := false
+	for _, code := range pdpGen.ExitCodes {
+		if code == 20 {
+			hasExit20 = true
+			break
+		}
+	}
+	if !hasExit20 {
+		t.Fatalf("expected pdp generate schema to include exit code 20")
+	}
+	if taskList, ok := Lookup([]string{"task", "list"}); !ok || taskList.Endpoint != "GET /v1/open/tasks" || taskList.Mutates || taskList.Billable {
+		t.Fatalf("expected read-only task list schema, got ok=%t schema=%+v", ok, taskList)
+	}
+	if taskBilling, ok := Lookup([]string{"task", "billing"}); !ok || taskBilling.Endpoint != "GET /v1/open/tasks/billing" || taskBilling.Mutates || taskBilling.Billable {
+		t.Fatalf("expected read-only task billing schema, got ok=%t schema=%+v", ok, taskBilling)
+	}
 	if _, ok := Lookup([]string{"nonexistent"}); ok {
 		t.Fatalf("expected false for unknown command schema")
 	}
