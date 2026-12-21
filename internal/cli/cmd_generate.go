@@ -35,13 +35,17 @@ func (a *App) submitBillableJob(
 	}
 
 	if a.flags.DryRun {
-		return a.emitSuccess(cmdPath, profile, "", map[string]any{
+		dry := map[string]any{
 			"dryRun":         true,
 			"endpoint":       endpoint,
 			"idempotencyKey": idemKey,
 			"creditCeiling":  a.creditCeilingPtr(),
 			"payload":        payload,
-		})
+		}
+		if client.TaskKey != "" {
+			dry["taskKey"] = client.TaskKey
+		}
+		return a.emitSuccess(cmdPath, profile, "", dry)
 	}
 
 	var job api.Job

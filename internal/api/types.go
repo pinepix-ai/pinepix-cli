@@ -130,6 +130,7 @@ type StagedAssetResult struct {
 type AssetDownloadResponse struct {
 	DownloadURL string `json:"downloadUrl"`
 	URL         string `json:"url,omitempty"`
+	CDNURL      string `json:"cdnUrl,omitempty"`
 	ExpiresAt   string `json:"expiresAt,omitempty"`
 	FileName    string `json:"fileName,omitempty"`
 	MimeType    string `json:"mimeType,omitempty"`
@@ -356,4 +357,65 @@ type DownloadResult struct {
 	BytesWritten int64  `json:"bytesWritten"`
 	SHA256       string `json:"sha256"`
 	ContentType  string `json:"contentType,omitempty"`
+}
+
+// TaskListResponse aligns with GET /v1/open/tasks.
+type TaskListResponse struct {
+	Items []TaskListItem `json:"items"`
+}
+
+// TaskListItem is one attributed multi-job task summary.
+type TaskListItem struct {
+	TaskKey    string `json:"taskKey"`
+	JobCount   int    `json:"jobCount"`
+	FirstJobAt string `json:"firstJobAt,omitempty"`
+	LastJobAt  string `json:"lastJobAt,omitempty"`
+}
+
+// TaskBillingResponse aligns with GET /v1/open/tasks/billing.
+type TaskBillingResponse struct {
+	TaskKey             string              `json:"taskKey"`
+	TotalJobs           int                 `json:"totalJobs"`
+	SucceededJobs       int                 `json:"succeededJobs"`
+	FailedJobs          int                 `json:"failedJobs"`
+	CancelledJobs       int                 `json:"cancelledJobs"`
+	ActiveJobs          int                 `json:"activeJobs"`
+	ActiveHeldCredits   int64               `json:"activeHeldCredits"`
+	CapturedCredits     int64               `json:"capturedCredits"`
+	ReleasedHoldCredits int64               `json:"releasedHoldCredits"`
+	ReversedCredits     int64               `json:"reversedCredits"`
+	NetSpentCredits     int64               `json:"netSpentCredits"`
+	Truncated           bool                `json:"truncated"`
+	ByType              []TaskBillingByType `json:"byType"`
+	Jobs                []TaskBillingJob    `json:"jobs"`
+}
+
+// TaskBillingByType aggregates billing for one job type under a task key.
+type TaskBillingByType struct {
+	Type              string `json:"type"`
+	JobCount          int    `json:"jobCount"`
+	ActiveHeldCredits int64  `json:"activeHeldCredits"`
+	CapturedCredits   int64  `json:"capturedCredits"`
+	ReversedCredits   int64  `json:"reversedCredits"`
+	NetSpentCredits   int64  `json:"netSpentCredits"`
+}
+
+// TaskBillingJob is one job row in a task billing reconciliation.
+type TaskBillingJob struct {
+	JobID               string `json:"jobId"`
+	ParentJobID         string `json:"parentJobId,omitempty"`
+	Type                string `json:"type,omitempty"`
+	Status              string `json:"status,omitempty"`
+	BizType             string `json:"bizType,omitempty"`
+	BizID               string `json:"bizId,omitempty"`
+	ModelCode           string `json:"modelCode,omitempty"`
+	HoldAmount          int64  `json:"holdAmount"`
+	ActiveHeldCredits   int64  `json:"activeHeldCredits"`
+	CapturedCredits     int64  `json:"capturedCredits"`
+	ReleasedHoldCredits int64  `json:"releasedHoldCredits"`
+	ReversedCredits     int64  `json:"reversedCredits"`
+	NetSpentCredits     int64  `json:"netSpentCredits"`
+	JobDeleted          bool   `json:"jobDeleted"`
+	CreatedAt           string `json:"createdAt,omitempty"`
+	FinishedAt          string `json:"finishedAt,omitempty"`
 }

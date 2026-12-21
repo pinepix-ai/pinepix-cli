@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -726,11 +727,13 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 			okResp("tr-pdp-1", map[string]any{"id": "task-pdp-1", "status": "RUNNING"})
 		case "/v1/ai-tasks/task-pdp-1":
 			okResp("tr-pdp-done", map[string]any{"id": "task-pdp-1", "status": "SUCCEEDED", "result": map[string]any{"planId": "plan-9"}})
-		case "/v1/product-plans/plan-9/generate-batch":
+		case "/v1/product-plans/plan-9/generate-batch-jobs":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["pdp_gen"] = body
-			okResp("tr-pdp-gen", map[string]any{"submitted": 4})
+			okResp("tr-pdp-gen", map[string]any{"id": "task-pdp-gen-1", "status": "RUNNING"})
+		case "/v1/ai-tasks/task-pdp-gen-1":
+			okResp("tr-pdp-gen-done", map[string]any{"id": "task-pdp-gen-1", "status": "SUCCEEDED", "result": map[string]any{"submitted": 4}})
 		case "/v1/canvas-projects/cv-1":
 			if r.Method == http.MethodGet {
 				okResp("tr-cv-get", map[string]any{"id": "cv-1", "name": "Demo Canvas", "version": 3, "doc": map[string]any{"nodes": []any{}}})
@@ -852,7 +855,7 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 		t.Fatalf("pdp plan failed: %d %s", code, out.String())
 	}
 	out.Reset()
-	if code := app.Execute(context.Background(), []string{"pdp", "generate", "--plan-id", "plan-9", "--resolution", "2K"}); code != exitcode.OK {
+	if code := app.Execute(context.Background(), []string{"pdp", "generate", "--plan-id", "plan-9", "--resolution", "2K", "--interval", "1s"}); code != exitcode.OK {
 		t.Fatalf("pdp generate failed: %d %s", code, out.String())
 	}
 	if recorded["pdp_gen"]["resolution"] != "2K" {
@@ -1004,5 +1007,343 @@ func TestRootVersionFlagAndAuthStatusAndHostOverride(t *testing.T) {
 	}
 	if err := json.Unmarshal(out.Bytes(), &statusEnv); err != nil || statusEnv.Data["authenticated"] != true || statusEnv.Data["verified"] != true || statusEnv.Data["source"] != "keychain" {
 		t.Fatalf("unexpected verified auth status: %s err=%v", out.String(), err)
+	}
+}
+
+func TestPDPGenerateAsyncContract(t *testing.T) {
+	var polls atomic.Int32
+	var sawGenerate atomic.Bool
+	var gotIdem, gotCeiling, gotTask string
+	var gotBody map[string]any
+
+	okResp := func(w http.ResponseWriter, traceID string, data any) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code":    "OK",
+			"traceId": traceID,
+			"data":    data,
+		})
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/product-plans/plan-9/generate-batch-jobs":
+			sawGenerate.Store(true)
+			gotIdem = r.Header.Get(api.HeaderIdempotencyKey)
+			gotCeiling = r.Header.Get(api.HeaderCreditCeiling)
+			gotTask = r.Header.Get(api.HeaderTaskKey)
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			okResp(w, "tr-gen", map[string]any{"id": "task-gen-9", "status": "RUNNING"})
+		case "/v1/ai-tasks/task-gen-9":
+			n := polls.Add(1)
+			if n == 1 {
+				okResp(w, "tr-gen-poll-1", map[string]any{"id": "task-gen-9", "status": "RUNNING"})
+				return
+			}
+			okResp(w, "tr-gen-poll-2", map[string]any{"id": "task-gen-9", "status": "SUCCEEDED", "result": map[string]any{"submitted": 2}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, _ := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeAPIKey,
+		APIKey:   "pk_live_pdp_generate_async",
+	})
+
+	if code := app.Execute(context.Background(), []string{
+		"pdp", "generate",
+		"--plan-id", "plan-9",
+		"--resolution", "2K",
+		"--clean-base",
+		"--credit-ceiling", "80",
+		"--task", "remake:2026-12-21/u-1",
+		"--interval", "1s",
+	}); code != exitcode.OK {
+		t.Fatalf("pdp generate poll failed: code=%d out=%s", code, out.String())
+	}
+	if !sawGenerate.Load() {
+		t.Fatalf("expected POST /v1/product-plans/plan-9/generate-batch-jobs")
+	}
+	if gotIdem == "" || gotCeiling != "80" || gotTask != "remake:2026-12-21/u-1" {
+		t.Fatalf("missing generate headers idem=%q ceiling=%q task=%q", gotIdem, gotCeiling, gotTask)
+	}
+	if gotBody["cleanBaseMode"] != true || gotBody["resolution"] != "2K" {
+		t.Fatalf("unexpected generate payload: %+v", gotBody)
+	}
+	if polls.Load() < 2 {
+		t.Fatalf("expected generate to poll /v1/ai-tasks until SUCCEEDED, polls=%d", polls.Load())
+	}
+	env := decodeEnvelope(t, out)
+	data, _ := env.Data.(map[string]any)
+	task, _ := data["task"].(map[string]any)
+	if task["status"] != "SUCCEEDED" {
+		t.Fatalf("expected terminal generate task, got %+v", env.Data)
+	}
+
+	// --no-wait returns immediately without polling.
+	polls.Store(0)
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"pdp", "generate", "--plan-id", "plan-9", "--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("pdp generate --no-wait failed: code=%d out=%s", code, out.String())
+	}
+	if polls.Load() != 0 {
+		t.Fatalf("--no-wait must not poll /v1/ai-tasks, polls=%d", polls.Load())
+	}
+
+	// Timeout while still RUNNING returns exit 20.
+	timeoutSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/product-plans/plan-9/generate-batch-jobs":
+			okResp(w, "tr-gen-to", map[string]any{"id": "task-gen-timeout", "status": "RUNNING"})
+		case "/v1/ai-tasks/task-gen-timeout":
+			okResp(w, "tr-gen-to-poll", map[string]any{"id": "task-gen-timeout", "status": "RUNNING"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer timeoutSrv.Close()
+	timeoutApp, timeoutOut, _, timeoutCreds, _ := newTestApp(t, timeoutSrv.URL)
+	_ = timeoutCreds.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeAPIKey,
+		APIKey:   "pk_live_pdp_generate_timeout",
+	})
+	if code := timeoutApp.Execute(context.Background(), []string{
+		"pdp", "generate", "--plan-id", "plan-9", "--interval", "3s", "--timeout", "5s",
+	}); code != exitcode.Timeout {
+		t.Fatalf("expected exit 20 on generate timeout, got %d out=%s", code, timeoutOut.String())
+	}
+
+	// --dry-run must not hit the network and must echo contract fields.
+	var dryHits atomic.Int32
+	drySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dryHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer drySrv.Close()
+	dryApp, dryOut, _, _, _ := newTestApp(t, drySrv.URL)
+	if code := dryApp.Execute(context.Background(), []string{
+		"pdp", "generate",
+		"--plan-id", "plan-9",
+		"--resolution", "2K",
+		"--clean-base",
+		"--credit-ceiling", "100",
+		"--task", "remake:2026-12-21/u-1",
+		"--dry-run",
+	}); code != exitcode.OK {
+		t.Fatalf("pdp generate --dry-run failed: code=%d out=%s", code, dryOut.String())
+	}
+	if dryHits.Load() != 0 {
+		t.Fatalf("dry-run must not send HTTP requests, hits=%d", dryHits.Load())
+	}
+	dryEnv := decodeEnvelope(t, dryOut)
+	dryData, _ := dryEnv.Data.(map[string]any)
+	if dryData["endpoint"] != "/v1/product-plans/plan-9/generate-batch-jobs" {
+		t.Fatalf("unexpected dry-run endpoint: %+v", dryData)
+	}
+	if dryData["creditCeiling"] != float64(100) {
+		t.Fatalf("expected dry-run creditCeiling 100, got %+v", dryData["creditCeiling"])
+	}
+	if dryData["taskKey"] != "remake:2026-12-21/u-1" {
+		t.Fatalf("expected dry-run taskKey, got %+v", dryData["taskKey"])
+	}
+	payload, _ := dryData["payload"].(map[string]any)
+	if payload["cleanBaseMode"] != true || payload["resolution"] != "2K" {
+		t.Fatalf("unexpected dry-run payload: %+v", payload)
+	}
+}
+
+func TestTaskAttributionHeaderAndValidation(t *testing.T) {
+	var hits atomic.Int32
+	var lastTask string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		lastTask = r.Header.Get(api.HeaderTaskKey)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": "OK",
+			"data": map[string]any{"personal": map[string]any{"balance": 10, "available": 10}},
+		})
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, _ := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeAPIKey,
+		APIKey:   "pk_live_task_header",
+	})
+
+	app.Getenv = func(k string) string {
+		if k == config.EnvTaskKey {
+			return "from-env-task"
+		}
+		return ""
+	}
+	if code := app.Execute(context.Background(), []string{"credits", "summary"}); code != exitcode.OK {
+		t.Fatalf("credits summary with env task failed: code=%d out=%s", code, out.String())
+	}
+	if lastTask != "from-env-task" {
+		t.Fatalf("expected PINEPIX_TASK header, got %q", lastTask)
+	}
+
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"--task", "from-flag-task", "credits", "summary",
+	}); code != exitcode.OK {
+		t.Fatalf("credits summary with --task failed: code=%d out=%s", code, out.String())
+	}
+	if lastTask != "from-flag-task" {
+		t.Fatalf("expected --task to override PINEPIX_TASK, got %q", lastTask)
+	}
+
+	legal := "remake:2026-12-21/u-abc_1.0@prod"
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"--task", legal, "credits", "summary"}); code != exitcode.OK {
+		t.Fatalf("legal complex task key rejected: code=%d out=%s", code, out.String())
+	}
+	if lastTask != legal {
+		t.Fatalf("expected legal task key header %q, got %q", legal, lastTask)
+	}
+
+	invalids := []string{"bad key", "任务-1", strings.Repeat("a", 129)}
+	for _, bad := range invalids {
+		hits.Store(0)
+		out.Reset()
+		code := app.Execute(context.Background(), []string{"--task", bad, "credits", "summary"})
+		if code != exitcode.InvalidArgs {
+			t.Fatalf("invalid task %q: expected exit 2, got %d out=%s", bad, code, out.String())
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("invalid task %q must not send HTTP requests, hits=%d", bad, hits.Load())
+		}
+	}
+}
+
+func TestTaskListAndBillingCommands(t *testing.T) {
+	var lastLimit string
+	var lastTaskQuery string
+	var lastRawQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		okResp := func(data any) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": data})
+		}
+		switch r.URL.Path {
+		case "/v1/open/tasks":
+			lastLimit = r.URL.Query().Get("limit")
+			okResp(map[string]any{
+				"items": []map[string]any{{
+					"taskKey":    "remake:2026-12-21/u-1",
+					"jobCount":   3,
+					"firstJobAt": "2026-12-21T12:00:00Z",
+					"lastJobAt":  "2026-12-21T12:05:00Z",
+				}},
+			})
+		case "/v1/open/tasks/billing":
+			lastTaskQuery = r.URL.Query().Get("task")
+			lastRawQuery = r.URL.RawQuery
+			okResp(map[string]any{
+				"taskKey":             lastTaskQuery,
+				"totalJobs":           3,
+				"succeededJobs":       1,
+				"failedJobs":          0,
+				"cancelledJobs":       0,
+				"activeJobs":          2,
+				"activeHeldCredits":   20,
+				"capturedCredits":     30,
+				"releasedHoldCredits": 30,
+				"reversedCredits":     10,
+				"netSpentCredits":     20,
+				"truncated":           false,
+				"byType": []map[string]any{{
+					"type":              "IMAGE_GENERATE",
+					"jobCount":          3,
+					"activeHeldCredits": 20,
+					"capturedCredits":   30,
+					"reversedCredits":   10,
+					"netSpentCredits":   20,
+				}},
+				"jobs": []map[string]any{{
+					"jobId":               "123",
+					"parentJobId":         "100",
+					"type":                "IMAGE_GENERATE",
+					"status":              "SUCCEEDED",
+					"bizType":             "PDP",
+					"bizId":               "456",
+					"modelCode":           "seedream",
+					"holdAmount":          40,
+					"activeHeldCredits":   0,
+					"capturedCredits":     30,
+					"releasedHoldCredits": 10,
+					"reversedCredits":     10,
+					"netSpentCredits":     20,
+					"jobDeleted":          false,
+					"createdAt":           "2026-12-21T12:00:00Z",
+					"finishedAt":          "2026-12-21T12:01:00Z",
+				}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, _ := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeAPIKey,
+		APIKey:   "pk_live_task_billing",
+	})
+
+	if code := app.Execute(context.Background(), []string{"task", "list", "--limit", "10"}); code != exitcode.OK {
+		t.Fatalf("task list failed: code=%d out=%s", code, out.String())
+	}
+	if lastLimit != "10" {
+		t.Fatalf("expected limit=10, got %q", lastLimit)
+	}
+	env := decodeEnvelope(t, out)
+	data, _ := env.Data.(map[string]any)
+	items, _ := data["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected one task list item, got %+v", env.Data)
+	}
+	item, _ := items[0].(map[string]any)
+	if item["taskKey"] != "remake:2026-12-21/u-1" || item["jobCount"] != float64(3) {
+		t.Fatalf("unexpected task list item: %+v", item)
+	}
+
+	for _, badLimit := range []string{"0", "101"} {
+		out.Reset()
+		if code := app.Execute(context.Background(), []string{"task", "list", "--limit", badLimit}); code != exitcode.InvalidArgs {
+			t.Fatalf("task list --limit %s: expected exit 2, got %d out=%s", badLimit, code, out.String())
+		}
+	}
+
+	taskKey := "remake:2026-12-21/u-1"
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"task", "billing", taskKey}); code != exitcode.OK {
+		t.Fatalf("task billing failed: code=%d out=%s", code, out.String())
+	}
+	if lastTaskQuery != taskKey {
+		t.Fatalf("expected decoded task query %q, got %q", taskKey, lastTaskQuery)
+	}
+	wantQuery := url.Values{"task": {taskKey}}.Encode()
+	if lastRawQuery != wantQuery {
+		t.Fatalf("expected URL-encoded billing query %q, got %q", wantQuery, lastRawQuery)
+	}
+	billEnv := decodeEnvelope(t, out)
+	bill, _ := billEnv.Data.(map[string]any)
+	if bill["netSpentCredits"] != float64(20) || bill["totalJobs"] != float64(3) {
+		t.Fatalf("unexpected billing aggregates: %+v", bill)
+	}
+	byType, _ := bill["byType"].([]any)
+	jobs, _ := bill["jobs"].([]any)
+	if len(byType) != 1 || len(jobs) != 1 {
+		t.Fatalf("expected byType/jobs in billing payload, got %+v", bill)
+	}
+
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"task", "billing", "bad key"}); code != exitcode.InvalidArgs {
+		t.Fatalf("illegal billing taskKey: expected exit 2, got %d out=%s", code, out.String())
 	}
 }

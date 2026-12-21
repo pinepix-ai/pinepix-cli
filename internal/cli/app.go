@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -25,7 +26,11 @@ type GlobalFlags struct {
 	CreditCeiling  int64
 	HasCeiling     bool
 	IdempotencyKey string
+	Task           string
 }
+
+// taskKeyPattern matches pinepix-server TaskAttributionContext.
+var taskKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
 type App struct {
 	In          io.Reader
@@ -140,13 +145,39 @@ func (a *App) resolveProfileAndBaseURL() (string, string, *config.Config, error)
 	return profileName, baseURL, cfg, nil
 }
 
+func validateTaskKey(taskKey string) error {
+	if !taskKeyPattern.MatchString(taskKey) {
+		return exitcode.InvalidArg("task key must match ^[A-Za-z0-9._:/@-]{1,128}$")
+	}
+	return nil
+}
+
+func (a *App) resolveTaskKey() (string, error) {
+	raw := strings.TrimSpace(a.flags.Task)
+	if raw == "" {
+		raw = strings.TrimSpace(a.getenv(config.EnvTaskKey))
+	}
+	if raw == "" {
+		return "", nil
+	}
+	if err := validateTaskKey(raw); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
 func (a *App) newAPIClient() (*api.Client, string, error) {
 	profileName, baseURL, _, err := a.resolveProfileAndBaseURL()
 	if err != nil {
 		return nil, "", err
 	}
+	taskKey, err := a.resolveTaskKey()
+	if err != nil {
+		return nil, "", err
+	}
 	client := api.NewClient(baseURL)
 	client.HostPlatform = auth.DetectHostPlatformFromLookup(a.getenv)
+	client.TaskKey = taskKey
 	if a.HTTPClient != nil {
 		client.HTTPClient = a.HTTPClient
 		client.UploadClient = a.HTTPClient

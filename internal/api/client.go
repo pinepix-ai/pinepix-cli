@@ -28,6 +28,7 @@ const (
 	HeaderDryRun         = "X-Dry-Run"
 	HeaderClientChannel  = "X-Client-Channel"
 	HeaderHostPlatform   = "X-Agent-Host"
+	HeaderTaskKey        = "X-Pinepix-Task"
 )
 
 type AuthProvider func(ctx context.Context) (string, error)
@@ -39,6 +40,7 @@ type Client struct {
 	UploadClient   *http.Client
 	UserAgent      string
 	HostPlatform   string
+	TaskKey        string
 	AuthProvider   AuthProvider
 	OnUnauthorized UnauthorizedRefresher
 }
@@ -50,6 +52,7 @@ type RequestOptions struct {
 	DryRun         bool
 	SkipAuth       bool
 	RequestID      string
+	TaskKey        string
 }
 
 type ResponseMeta struct {
@@ -177,6 +180,13 @@ func (c *Client) sendOnce(
 	}
 	if opts.DryRun {
 		req.Header.Set(HeaderDryRun, "true")
+	}
+	taskKey := strings.TrimSpace(c.TaskKey)
+	if opts != nil && strings.TrimSpace(opts.TaskKey) != "" {
+		taskKey = strings.TrimSpace(opts.TaskKey)
+	}
+	if taskKey != "" {
+		req.Header.Set(HeaderTaskKey, taskKey)
 	}
 
 	httpClient := c.HTTPClient

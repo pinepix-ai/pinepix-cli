@@ -14,7 +14,7 @@ Use this skill together with the core `pinepix` CLI (`--output json` on every ca
 
 ## 1. Viral-Video Managed Remake (`pinepix remake`)
 
-1. Stage the reference video (or pass a Douyin share link via `--douyin`):
+1. Stage the reference video (or pass Douyin / TikTok share text, URL, or video ID via `--douyin`):
    ```bash
    pinepix media stage ./ref.mp4 --output json
    ```
@@ -68,7 +68,7 @@ Use this skill together with the core `pinepix` CLI (`--output json` on every ca
      --selling-point "15% L-ascorbic acid" --selling-point "Dermatologist tested" \
      --product-image <img1> --product-image <img2> --output json
    ```
-3. Inspect the generated plan via `pinepix pdp get <planId> --output json`, then batch-render:
+3. Inspect the generated plan via `pinepix pdp get <planId> --output json`, then batch-render. `pdp generate` submits `POST /v1/product-plans/{planId}/generate-batch-jobs` and polls `/v1/ai-tasks/{id}` until terminal (use `--no-wait` to return immediately; `--clean-base` requests clean-base images):
    ```bash
    pinepix pdp generate --plan-id <planId> --resolution 2K --credit-ceiling <n> --output json
    ```
