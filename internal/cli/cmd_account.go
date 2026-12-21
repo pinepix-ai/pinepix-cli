@@ -102,7 +102,7 @@ func (a *App) newCreditsCmd() *cobra.Command {
 func (a *App) newModelCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "model",
-		Short: "Discover live PinePix models and machine-readable parameter schemas",
+		Short: "Discover live Pine Pix models and machine-readable parameter schemas",
 	}
 
 	var modelType string
@@ -179,7 +179,7 @@ func (a *App) newModelCmd() *cobra.Command {
 
 func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# PinePix Model Guide: `%s`\n\n", modelKey))
+	b.WriteString(fmt.Sprintf("# Pine Pix Model Guide: `%s`\n\n", modelKey))
 	b.WriteString("Generated dynamically from `GET /v1/open/capabilities`.\n\n")
 	if models, ok := resp["models"].([]any); ok && len(models) > 0 {
 		if m, ok := models[0].(map[string]any); ok {

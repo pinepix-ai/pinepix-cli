@@ -223,7 +223,7 @@ var registry = map[string]CommandSchema{
 	},
 	"media stage": {
 		Command:     "media stage",
-		Summary:     "Concurrently stage local files or HTTP(S) URLs into temporary PinePix storage and return real assetIds.",
+		Summary:     "Concurrently stage local files or HTTP(S) URLs into temporary Pine Pix storage and return real assetIds.",
 		Endpoint:    "POST /v1/open/assets/stage + POST /v1/open/assets/stage/confirm",
 		Mutates:     true,
 		Billable:    false,
@@ -419,7 +419,7 @@ var registry = map[string]CommandSchema{
 			{Name: "srt-file", Type: "string", Description: "Path to local UTF-8 .srt file."},
 			{Name: "no-wait", Type: "boolean", Default: false, Description: "Return immediately with jobId."},
 		},
-		Example: "pinepix voice tts --video 123456789 --language zh --voice-id v_cn_01 --text \"欢迎使用 PinePix\" --output json",
+		Example: "pinepix voice tts --video 123456789 --language zh --voice-id v_cn_01 --text \"欢迎使用 Pine Pix\" --output json",
 	},
 	"voice replace-voices": {
 		Command:     "voice replace-voices",
@@ -830,7 +830,7 @@ var registry = map[string]CommandSchema{
 	},
 	"drama init": {
 		Command:     "drama init",
-		Summary:     "Scaffold a local Markdown/JSON source-of-truth workspace for a PinePix drama project.",
+		Summary:     "Scaffold a local Markdown/JSON source-of-truth workspace for a Pine Pix drama project.",
 		Mutates:     true,
 		Billable:    false,
 		SupportsDry: true,
@@ -863,7 +863,7 @@ var registry = map[string]CommandSchema{
 	},
 	"drama source-register": {
 		Command:     "drama source-register",
-		Summary:     "Register a local Markdown/text script as a PinePix drama source.",
+		Summary:     "Register a local Markdown/text script as a Pine Pix drama source.",
 		Endpoint:    "POST /v1/drama/sources/register",
 		Mutates:     true,
 		Billable:    false,

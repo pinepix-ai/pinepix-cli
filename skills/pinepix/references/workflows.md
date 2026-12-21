@@ -1,4 +1,4 @@
-# PinePix Creative Workflows Reference
+# Pine Pix Creative Workflows Reference
 
 ## Image & Video Generation (With Local References)
 

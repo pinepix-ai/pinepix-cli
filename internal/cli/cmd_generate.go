@@ -77,7 +77,7 @@ func (a *App) submitBillableJob(
 func (a *App) newImageCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "image",
-		Short: "Generate and edit images via PinePix",
+		Short: "Generate and edit images via Pine Pix",
 	}
 
 	cmd.AddCommand(
@@ -305,7 +305,7 @@ func (a *App) newImageRemoveBgCmd() *cobra.Command {
 func (a *App) newVideoCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "video",
-		Short: "Generate videos via PinePix multi-model video engines",
+		Short: "Generate videos via Pine Pix multi-model video engines",
 	}
 
 	var (

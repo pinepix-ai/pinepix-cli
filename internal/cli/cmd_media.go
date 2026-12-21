@@ -14,13 +14,13 @@ import (
 func (a *App) newMediaCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "media",
-		Short: "Stage local media files or URLs into temporary PinePix staging storage",
+		Short: "Stage local media files or URLs into temporary Pine Pix staging storage",
 	}
 
 	var concurrency int
 	stageCmd := &cobra.Command{
 		Use:   "stage <file-or-url> [file-or-url...]",
-		Short: "Concurrently upload local files or remote URLs into temporary PinePix staging storage",
+		Short: "Concurrently upload local files or remote URLs into temporary Pine Pix staging storage",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, profile, err := a.newAPIClient()

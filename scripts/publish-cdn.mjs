@@ -449,7 +449,7 @@ export async function publishCliRelease({
     }
   }
 
-  log(`Published PinePix CLI ${tag} to ${baseOrigin}/${objectPrefix}/`);
+  log(`Published Pine Pix CLI ${tag} to ${baseOrigin}/${objectPrefix}/`);
   return { uploaded: ordered.length, purgedUrls: mutableUrls };
 }
 

@@ -23,7 +23,7 @@ import (
 func (a *App) newRemakeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remake",
-		Short: "PinePix viral-video managed remake workflows (/v1/remakes/managed)",
+		Short: "Pine Pix viral-video managed remake workflows (/v1/remakes/managed)",
 	}
 
 	var (
@@ -689,7 +689,7 @@ func (a *App) newPDPCmd() *cobra.Command {
 func (a *App) newCanvasCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "canvas",
-		Short: "Inspect, create, and bidirectionally sync PinePix FlowCanvas projects",
+		Short: "Inspect, create, and bidirectionally sync Pine Pix FlowCanvas projects",
 	}
 
 	var (

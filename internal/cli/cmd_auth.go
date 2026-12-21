@@ -20,7 +20,7 @@ var defaultOAuthScopes = []string{"account:read", "media:read", "media:write", "
 func (a *App) newAuthCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "Authenticate with PinePix via OAuth Device Flow or Scoped API Key and manage profiles",
+		Short: "Authenticate with Pine Pix via OAuth Device Flow or Scoped API Key and manage profiles",
 	}
 
 	cmd.AddCommand(
@@ -83,7 +83,7 @@ func (a *App) newAuthLoginCmd() *cobra.Command {
 			if verifyURL == "" {
 				verifyURL = resp.VerificationURI
 			}
-			w.Note("Authorize PinePix CLI at: %s (code: %s)", verifyURL, resp.UserCode)
+			w.Note("Authorize Pine Pix CLI at: %s (code: %s)", verifyURL, resp.UserCode)
 
 			browserOpened := false
 			if !noBrowser && verifyURL != "" {

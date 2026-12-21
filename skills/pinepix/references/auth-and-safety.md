@@ -1,4 +1,4 @@
-# PinePix Auth & Safety Reference
+# Pine Pix Auth & Safety Reference
 
 ## OAuth 2.0 Device Flow (Default)
 
