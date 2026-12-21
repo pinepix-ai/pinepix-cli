@@ -8,7 +8,7 @@ Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（�
 - **Agent-First 通信协议**：
   - `--output json`（默认）严格分离通道：`stdout` 仅输出单行合法 JSON Envelope（`schemaVersion: "1"`），提示、链接与错误均输出至 `stderr`；
   - 内置 `--jq`（`itchyny/gojq`）过滤大 JSON，保护 Agent 上下文窗口；
-  - 支持 `--dry-run`（不落库不扣费）、`--idempotency-key`（安全重试）、`--credit-ceiling`（服务端强消费上限门禁）。
+  - 支持 `--dry-run`（不落库不扣费）、`--idempotency-key`（安全重试）、`--credit-ceiling`（服务端强消费上限门禁）、全局 `--task` / `PINEPIX_TASK`（跨 job 账单归集，事后用 `task list` / `task billing` 对账）。
 - **语义化退出码**：
   - `0` 成功
   - `1` 通用/未知失败（写操作禁止盲目重放，应先按 `idempotencyKey` / `jobId` 查远端状态）
@@ -43,11 +43,13 @@ pinepix
 ├── estimate
 ├── image     run | edit | outpaint | remove-bg
 ├── video     run
-├── voice     list | dub | tts
+├── voice     list | dub | tts | replace-voices | replace
 ├── job       list | get | watch | cancel | download
-├── remake    run | status
-├── translate run | status
-├── pdp       plan | generate
+├── task      list | billing
+├── remake    quote | run | list | status | stop | resume
+├── translate languages | quote | run | status | multi
+├── pdp       list | get | plan | generate
 ├── canvas    list | create | get | sync
-└── drama     init | push | diff | shots | compose
+├── drama     init | list | get | source-register | push | diff | shots | compose | budget
+└── space     info | folders | assets
 ```
