@@ -21,35 +21,55 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
 - `out/`: rendered media outputs
 - `old/`: automatic timestamped archive of previous snapshots (never silently overwritten)
 
-## Standard Drama Sync Loop
+## Standard Drama End-to-End Loop
 
-1. **Register local script source** (if starting a new project):
+1. **Register local script source and create the remote project**:
    ```bash
    pinepix drama source-register --file ./my-drama/story/raw.md --output json
+   pinepix drama create --title "My Drama" --kind STORY --source-type SCRIPT \
+     --source-file-id <sourceFileId> --output json
    ```
-2. **Pull or diff remote project state**:
+   (Use `--source-type IDEA --source-text "..."` if starting from an outline without registering a script file.)
+2. **Generate planning artifacts remotely (or skip if editing existing ones)**:
+   ```bash
+   pinepix drama generate bible <projectId> --no-wait --output json
+   pinepix drama generate script <projectId> --episode 1 --no-wait --output json
+   pinepix drama generate storyboard <projectId> --episode 1 --no-wait --output json
+   ```
+   Follow each `jobId` with `pinepix job watch <jobId> --output json`.
+3. **Pull or diff remote JSON snapshots locally**:
    ```bash
    pinepix drama diff <projectId> --dir ./my-drama --pull --output json
    ```
-   Review changes locally in `cast/bible.json`, `story/episode-XX.json`, and `shots/episode-XX.json`.
-3. **Push reviewed local edits back with optimistic locking**:
-   - First preview with `--dry-run`:
+   Review and edit `cast/bible.json`, `story/episode-XX.json`, and `shots/episode-XX.json` (each JSON snapshot retains optimistic-lock `version`).
+4. **Push reviewed local JSON edits back with optimistic locking**:
+   - Preview first with `--dry-run` (check `.data.skipped` for any file missing `version`):
      ```bash
      pinepix drama push <projectId> --dir ./my-drama --dry-run --output json
-     ```
-   - Apply push:
-     ```bash
      pinepix drama push <projectId> --dir ./my-drama --output json
      ```
-4. **Control spending via explicit Drama Budgets**:
+5. **Control spending via explicit Drama Budgets**:
    ```bash
    pinepix drama budget quote <projectId> --phase PILOT --episodes 1 --output json
    pinepix drama budget confirm <projectId> <budgetId> --credit-ceiling <n> --output json
    ```
    Never confirm a budget without showing the quoted credit ceiling to the user when exit `10` is returned.
-5. **Inspect shots and export episode**:
+6. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:
    ```bash
    pinepix drama shots <projectId> --episode 1 --output json
-   pinepix drama compose <projectId> --episode 1 --clips '[...]' --credit-ceiling <n> --no-wait --output json
+   pinepix drama shot video-spec <projectId> --episode 1 --shot S01 --output json
+   pinepix drama shot image <projectId> --episode 1 --subject S01 --prompt "..." --no-wait --output json
+   pinepix drama shot tts <projectId> --episode 1 --subject S01-l1 --text "..." --voice-id <v> --no-wait --output json
+   pinepix drama shot video <projectId> --episode 1 --subject S01 --prompt "..." --duration 5 \
+     --ref <sceneImgId> --ref-character <charImgId> --no-wait --output json
+   pinepix drama shot lipsync <projectId> --episode 1 --subject S01 --video <vidId> --audio <audId> --duration 4.5 --no-wait --output json
+   pinepix drama shot transcribe <projectId> --episode 1 --subject S01 --video <vidId> --duration 5 --no-wait --output json
+   ```
+7. **Compose episode MP4 or export Jianying Pro / CapCut draft**:
+   Write `ExportClip` array JSON to a file (fields: `videoAssetId`, optional `audioAssetId`, `durationSeconds`, `offsetSeconds`, `dialogue`, `nativeAudio`, `subtitleSegments: [{startSeconds, endSeconds, text}]`) and run:
+   ```bash
+   pinepix drama compose <projectId> --episode 1 --clips-file ./my-drama/out/ep01-clips.json \
+     --credit-ceiling <n> --no-wait --output json
+   pinepix drama export-jianying <projectId> --episode 1 --target jianying --output json
    ```
    Follow up with `pinepix job watch <jobId> --output json` and `pinepix job download <jobId> --out ./my-drama/out/ep01.mp4 --output json`.

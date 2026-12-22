@@ -404,7 +404,203 @@ func (a *App) newVideoCmd() *cobra.Command {
 	runCmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration before exiting with code 20")
 	runCmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval when waiting")
 
-	cmd.AddCommand(runCmd)
+	cmd.AddCommand(
+		runCmd,
+		a.newVideoEraseCmd(),
+		a.newVideoEnhanceCmd(),
+		a.newVideoTrimCmd(),
+		a.newVideoReframeCmd(),
+	)
+	return cmd
+}
+
+func (a *App) newVideoEraseCmd() *cobra.Command {
+	var (
+		videoID   string
+		method    string
+		model     string
+		areaRaw   string
+		areasRaw  string
+		extraJSON string
+		noWait    bool
+		timeout   time.Duration
+		interval  time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "erase",
+		Short: "Erase hardcoded subtitles or regions from a staged video (POST /v1/videos/erase)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(videoID) == "" {
+				return exitcode.InvalidArg("--video is required")
+			}
+			payload := map[string]any{
+				"assetId": strings.TrimSpace(videoID),
+			}
+			if strings.TrimSpace(method) != "" {
+				payload["method"] = strings.ToUpper(strings.TrimSpace(method))
+			}
+			if strings.TrimSpace(model) != "" {
+				payload["model"] = strings.ToUpper(strings.TrimSpace(model))
+			}
+			if strings.TrimSpace(areaRaw) != "" {
+				area, err := parseJSONMapOrDefault(areaRaw, nil)
+				if err != nil {
+					return err
+				}
+				payload["area"] = area
+			}
+			if strings.TrimSpace(areasRaw) != "" {
+				var areas []any
+				if err := json.Unmarshal([]byte(areasRaw), &areas); err != nil {
+					return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "--areas must be a valid JSON array", err)
+				}
+				payload["areas"] = areas
+			}
+			if err := mergeExtraJSON(payload, extraJSON); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/erase", payload, noWait, interval, timeout)
+		},
+	}
+	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (assetId)")
+	cmd.Flags().StringVar(&method, "method", "", "Erase method: AUTO | AUTO_AREA | CUSTOM")
+	cmd.Flags().StringVar(&model, "model", "", "Erase model: STANDARD | PRO")
+	cmd.Flags().StringVar(&areaRaw, "area", "", "Normalized area JSON {x,y,width,height} for AUTO_AREA")
+	cmd.Flags().StringVar(&areasRaw, "areas", "", "JSON array of normalized areas [{x,y,width,height}] for CUSTOM (1-10)")
+	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoEraseRequest")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
+	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval")
+	return cmd
+}
+
+func (a *App) newVideoEnhanceCmd() *cobra.Command {
+	var (
+		videoID   string
+		target    string
+		extraJSON string
+		noWait    bool
+		timeout   time.Duration
+		interval  time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "enhance",
+		Short: "Upscale or enhance a staged video (POST /v1/videos/enhance)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(videoID) == "" {
+				return exitcode.InvalidArg("--video is required")
+			}
+			payload := map[string]any{
+				"assetId": strings.TrimSpace(videoID),
+			}
+			if strings.TrimSpace(target) != "" {
+				payload["target"] = strings.TrimSpace(target)
+			}
+			if err := mergeExtraJSON(payload, extraJSON); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/enhance", payload, noWait, interval, timeout)
+		},
+	}
+	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (assetId)")
+	cmd.Flags().StringVar(&target, "target", "1080p", "Target enhancement preset (e.g. 1080p, 4K)")
+	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoEnhanceRequest")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
+	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval")
+	return cmd
+}
+
+func (a *App) newVideoTrimCmd() *cobra.Command {
+	var (
+		videoID   string
+		startMs   int
+		endMs     int
+		extraJSON string
+		noWait    bool
+		timeout   time.Duration
+		interval  time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "trim",
+		Short: "Trim a staged video to [startMs, endMs] (POST /v1/videos/trim)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(videoID) == "" {
+				return exitcode.InvalidArg("--video is required")
+			}
+			if startMs < 0 {
+				return exitcode.InvalidArg("--start-ms must be >= 0")
+			}
+			if endMs <= startMs {
+				return exitcode.InvalidArg("--end-ms must be > --start-ms")
+			}
+			payload := map[string]any{
+				"sourceAssetId": strings.TrimSpace(videoID),
+				"startMs":       startMs,
+				"endMs":         endMs,
+			}
+			if err := mergeExtraJSON(payload, extraJSON); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/trim", payload, noWait, interval, timeout)
+		},
+	}
+	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (sourceAssetId)")
+	cmd.Flags().IntVar(&startMs, "start-ms", 0, "Trim start offset in milliseconds (>= 0)")
+	cmd.Flags().IntVar(&endMs, "end-ms", 0, "Trim end offset in milliseconds (> start-ms)")
+	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoTrimRequest")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
+	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration")
+	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "Polling interval")
+	return cmd
+}
+
+func (a *App) newVideoReframeCmd() *cobra.Command {
+	var (
+		videoID     string
+		aspectRatio string
+		audioMode   string
+		model       string
+		extraJSON   string
+		noWait      bool
+		timeout     time.Duration
+		interval    time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "reframe",
+		Short: "Reframe a staged video to a target aspect ratio (POST /v1/videos/reframe)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(videoID) == "" || strings.TrimSpace(aspectRatio) == "" {
+				return exitcode.InvalidArg("--video and --aspect-ratio are required")
+			}
+			payload := map[string]any{
+				"sourceAssetId":     strings.TrimSpace(videoID),
+				"targetAspectRatio": strings.TrimSpace(aspectRatio),
+			}
+			if strings.TrimSpace(audioMode) != "" {
+				payload["audioMode"] = strings.ToUpper(strings.TrimSpace(audioMode))
+			}
+			if strings.TrimSpace(model) != "" {
+				payload["model"] = strings.TrimSpace(model)
+			}
+			if err := mergeExtraJSON(payload, extraJSON); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/reframe", payload, noWait, interval, timeout)
+		},
+	}
+	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (sourceAssetId)")
+	cmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "", "Target aspect ratio (e.g. 9:16, 16:9, 1:1)")
+	cmd.Flags().StringVar(&audioMode, "audio-mode", "", "Optional ReframeAudioMode (e.g. KEEP, MUTE)")
+	cmd.Flags().StringVar(&model, "model", "", "Optional reframe model key")
+	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoReframeRequest")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
+	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval")
 	return cmd
 }
 
@@ -614,7 +810,110 @@ func (a *App) newVoiceCmd() *cobra.Command {
 	replaceCmd.Flags().DurationVar(&vrTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
 	replaceCmd.Flags().DurationVar(&vrInterval, "interval", 3*time.Second, "Polling interval")
 
-	cmd.AddCommand(listCmd, dubCmd, ttsCmd, replaceVoicesCmd, replaceCmd)
+	var (
+		pfVideoID    string
+		pfDurationMs int
+		pfLanguage   string
+		pfSRT        string
+		pfSRTFile    string
+		pfText       string
+	)
+	preflightCmd := &cobra.Command{
+		Use:   "preflight",
+		Short: "Check dubbing speech-rate/timeline fit without spending credits (POST /v1/videos/dub/preflight)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			srtContent, err := resolveSRTInput(pfSRT, pfSRTFile, pfText)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(pfLanguage) == "" || srtContent == "" {
+				return exitcode.InvalidArg("--language and one of --srt / --srt-file / --text are required")
+			}
+			payload := map[string]any{
+				"language": strings.TrimSpace(pfLanguage),
+				"srt":      srtContent,
+			}
+			if strings.TrimSpace(pfVideoID) != "" {
+				payload["assetId"] = strings.TrimSpace(pfVideoID)
+			}
+			if pfDurationMs > 0 {
+				payload["durationMs"] = pfDurationMs
+			}
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			var resp any
+			meta, err := client.DoJSON(cmd.Context(), http.MethodPost, "/v1/videos/dub/preflight", payload, &resp, nil)
+			if err != nil {
+				return err
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+		},
+	}
+	preflightCmd.Flags().StringVar(&pfVideoID, "video", "", "Optional staged video asset ID (assetId)")
+	preflightCmd.Flags().IntVar(&pfDurationMs, "duration-ms", 0, "Optional target duration in milliseconds")
+	preflightCmd.Flags().StringVar(&pfLanguage, "language", "", "Target language code (e.g. en, zh, ja)")
+	preflightCmd.Flags().StringVar(&pfSRT, "srt", "", "Inline SRT subtitle text")
+	preflightCmd.Flags().StringVar(&pfSRTFile, "srt-file", "", "Path to local UTF-8 .srt file")
+	preflightCmd.Flags().StringVar(&pfText, "text", "", "Plain speech text (wrapped as single-cue SRT)")
+
+	var (
+		cdVideoID    string
+		cdDurationMs int
+		cdLanguage   string
+		cdSourceLang string
+		cdSRT        string
+		cdSRTFile    string
+		cdText       string
+	)
+	condenseCmd := &cobra.Command{
+		Use:   "condense",
+		Short: "Condense overflowing dubbing lines to fit subtitle windows (POST /v1/videos/dub/condense)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			srtContent, err := resolveSRTInput(cdSRT, cdSRTFile, cdText)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(cdLanguage) == "" || srtContent == "" {
+				return exitcode.InvalidArg("--language and one of --srt / --srt-file / --text are required")
+			}
+			payload := map[string]any{
+				"language": strings.TrimSpace(cdLanguage),
+				"srt":      srtContent,
+			}
+			if strings.TrimSpace(cdVideoID) != "" {
+				payload["assetId"] = strings.TrimSpace(cdVideoID)
+			}
+			if cdDurationMs > 0 {
+				payload["durationMs"] = cdDurationMs
+			}
+			if strings.TrimSpace(cdSourceLang) != "" {
+				payload["sourceLanguage"] = strings.TrimSpace(cdSourceLang)
+			}
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			var resp any
+			meta, err := client.DoJSON(cmd.Context(), http.MethodPost, "/v1/videos/dub/condense", payload, &resp, nil)
+			if err != nil {
+				return err
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+		},
+	}
+	condenseCmd.Flags().StringVar(&cdVideoID, "video", "", "Optional staged video asset ID (assetId)")
+	condenseCmd.Flags().IntVar(&cdDurationMs, "duration-ms", 0, "Optional target duration in milliseconds")
+	condenseCmd.Flags().StringVar(&cdLanguage, "language", "", "Target language code")
+	condenseCmd.Flags().StringVar(&cdSourceLang, "source-lang", "", "Optional source language code")
+	condenseCmd.Flags().StringVar(&cdSRT, "srt", "", "Inline SRT subtitle text")
+	condenseCmd.Flags().StringVar(&cdSRTFile, "srt-file", "", "Path to local UTF-8 .srt file")
+	condenseCmd.Flags().StringVar(&cdText, "text", "", "Plain speech text (wrapped as single-cue SRT)")
+
+	cmd.AddCommand(listCmd, dubCmd, ttsCmd, preflightCmd, condenseCmd, replaceVoicesCmd, replaceCmd)
 	return cmd
 }
 

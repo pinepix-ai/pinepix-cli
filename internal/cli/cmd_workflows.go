@@ -228,7 +228,64 @@ func (a *App) newRemakeCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(quoteCmd, runCmd, listCmd, statusCmd, stopCmd, resumeCmd)
+	var (
+		assignBindingsRaw  string
+		assignBindingsFile string
+	)
+	assignPeopleCmd := &cobra.Command{
+		Use:   "assign-people <remakeId>",
+		Short: "Resolve PAUSE_PEOPLE_ASSIGNMENT by binding characters to detected source people (POST /v1/remakes/managed/{id}/assign-people)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			raw := strings.TrimSpace(assignBindingsRaw)
+			if strings.TrimSpace(assignBindingsFile) != "" {
+				b, err := os.ReadFile(strings.TrimSpace(assignBindingsFile))
+				if err != nil {
+					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_READ_ERROR", "failed reading --bindings-file", err)
+				}
+				raw = strings.TrimSpace(string(b))
+			}
+			if raw == "" {
+				return exitcode.InvalidArg("--bindings or --bindings-file is required (JSON array of {characterId, sourcePersonId?, version?}; pass [] to drop character replacements)")
+			}
+			var bindings []any
+			if err := json.Unmarshal([]byte(raw), &bindings); err != nil {
+				return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "--bindings must be a valid JSON array", err)
+			}
+			payload := map[string]any{
+				"characterBindings": bindings,
+			}
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
+				"/v1/remakes/managed/"+url.PathEscape(args[0])+"/assign-people", payload, true)
+		},
+	}
+	assignPeopleCmd.Flags().StringVar(&assignBindingsRaw, "bindings", "", "JSON array of CharacterBinding objects: [{characterId, sourcePersonId?, version?}] (use [] to drop replacements)")
+	assignPeopleCmd.Flags().StringVar(&assignBindingsFile, "bindings-file", "", "Path to JSON file containing CharacterBinding array")
+
+	var (
+		jyTitle  string
+		jyTarget string
+	)
+	exportJianyingCmd := &cobra.Command{
+		Use:   "export-jianying <remakeId>",
+		Short: "Export a managed remake timeline as a Jianying Pro / CapCut draft archive (POST /v1/remakes/managed/{id}/jianying-draft)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			payload := map[string]any{}
+			if strings.TrimSpace(jyTitle) != "" {
+				payload["title"] = strings.TrimSpace(jyTitle)
+			}
+			if strings.TrimSpace(jyTarget) != "" {
+				payload["target"] = strings.TrimSpace(jyTarget)
+			}
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
+				"/v1/remakes/managed/"+url.PathEscape(args[0])+"/jianying-draft", payload, false)
+		},
+	}
+	exportJianyingCmd.Flags().StringVar(&jyTitle, "title", "", "Optional Jianying draft title")
+	exportJianyingCmd.Flags().StringVar(&jyTarget, "target", "", "Optional target client (e.g. jianying, capcut)")
+
+	cmd.AddCommand(quoteCmd, runCmd, listCmd, statusCmd, stopCmd, resumeCmd, assignPeopleCmd, exportJianyingCmd)
 	return cmd
 }
 
@@ -406,8 +463,74 @@ func (a *App) newTranslateCmd() *cobra.Command {
 	}
 	statusCmd.Flags().BoolVar(&statusMulti, "multi", false, "Query multi-speaker translation task instead of job")
 
+	var (
+		dlType  string
+		dlMulti bool
+		dlOut   string
+	)
+	downloadCmd := &cobra.Command{
+		Use:   "download <id>",
+		Short: "Download translated subtitle (.srt) or separated audio track for a fast job or --multi task",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			kind := strings.ToLower(strings.TrimSpace(dlType))
+			if kind != "subtitle" && kind != "audio" {
+				return exitcode.InvalidArg("--type must be subtitle or audio")
+			}
+			if strings.TrimSpace(dlOut) == "" {
+				return exitcode.InvalidArg("--out <file-path> is required")
+			}
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			endpoint := "/v1/videos/translations/" + url.PathEscape(id) + "/" + kind
+			if dlMulti {
+				endpoint = "/v1/videos/translate/tasks/" + url.PathEscape(id) + "/" + kind
+			}
+			var link struct {
+				URL      string `json:"url"`
+				CDNURL   string `json:"cdnUrl"`
+				Filename string `json:"filename"`
+			}
+			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, endpoint, nil, &link, nil)
+			if err != nil {
+				return err
+			}
+			dlURL := strings.TrimSpace(link.URL)
+			if dlURL == "" {
+				dlURL = strings.TrimSpace(link.CDNURL)
+			}
+			if dlURL == "" {
+				return exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "translation "+kind+" endpoint returned an empty URL")
+			}
+			dl, err := client.DownloadToFile(cmd.Context(), dlURL, strings.TrimSpace(dlOut), false)
+			if err != nil {
+				return err
+			}
+			reqID := ""
+			if meta != nil {
+				reqID = meta.RequestID
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, reqID, map[string]any{
+				"id":           id,
+				"multi":        dlMulti,
+				"type":         kind,
+				"filename":     link.Filename,
+				"path":         dl.Path,
+				"bytesWritten": dl.BytesWritten,
+				"sha256":       dl.SHA256,
+				"contentType":  dl.ContentType,
+			})
+		},
+	}
+	downloadCmd.Flags().StringVar(&dlType, "type", "subtitle", "Media type to download: subtitle | audio")
+	downloadCmd.Flags().BoolVar(&dlMulti, "multi", false, "Download from multi-speaker translation task (/v1/videos/translate/tasks/{taskId}/...)")
+	downloadCmd.Flags().StringVar(&dlOut, "out", "", "Destination local file path")
+
 	multiCmd := a.newTranslateMultiCmd()
-	cmd.AddCommand(languagesCmd, quoteCmd, runCmd, statusCmd, multiCmd)
+	cmd.AddCommand(languagesCmd, quoteCmd, runCmd, statusCmd, downloadCmd, multiCmd)
 	return cmd
 }
 
@@ -503,7 +626,46 @@ func (a *App) newTranslateMultiCmd() *cobra.Command {
 	}
 	confirmCmd.Flags().StringVar(&confirmBodyRaw, "patch", "{}", "Optional ConfirmReviewRequest JSON (speakers/segments/expectedCredits)")
 
-	cmd.AddCommand(createCmd, listCmd, confirmCmd)
+	reopenCmd := &cobra.Command{
+		Use:   "reopen <taskId>",
+		Short: "Reopen a multi-speaker translation review for edits (POST /v1/videos/translate/tasks/{taskId}/review/reopen)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
+				"/v1/videos/translate/tasks/"+url.PathEscape(args[0])+"/review/reopen", nil, false)
+		},
+	}
+
+	cancelCmd := &cobra.Command{
+		Use:   "cancel <taskId>",
+		Short: "Cancel a multi-speaker translation review task (POST /v1/videos/translate/tasks/{taskId}/review/cancel)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
+				"/v1/videos/translate/tasks/"+url.PathEscape(args[0])+"/review/cancel", nil, false)
+		},
+	}
+
+	var resumeExpectedCredits int64
+	resumeCmd := &cobra.Command{
+		Use:   "resume <taskId>",
+		Short: "Resume a paused/failed multi-speaker translation task (POST /v1/videos/translate/tasks/{taskId}/resume)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			payload := map[string]any{}
+			if cmd.Flags().Changed("expected-credits") {
+				if resumeExpectedCredits < 0 {
+					return exitcode.InvalidArg("--expected-credits must be >= 0")
+				}
+				payload["expectedCredits"] = resumeExpectedCredits
+			}
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
+				"/v1/videos/translate/tasks/"+url.PathEscape(args[0])+"/resume", payload, true)
+		},
+	}
+	resumeCmd.Flags().Int64Var(&resumeExpectedCredits, "expected-credits", 0, "Optional expected credits for optimistic price confirmation")
+
+	cmd.AddCommand(createCmd, listCmd, confirmCmd, reopenCmd, cancelCmd, resumeCmd)
 	return cmd
 }
 
@@ -1026,8 +1188,12 @@ func (a *App) watchAsyncAiTask(
 		if remaining <= 0 {
 			return nil, meta, exitcode.TimeoutError(
 				"ASYNC_TASK_TIMEOUT",
-				"timed out waiting for async AI task; poll GET /v1/ai-tasks/"+taskID+" without resubmitting",
-				map[string]any{"taskId": taskID, "status": task.Status},
+				"timed out waiting for async AI task; resume with `pinepix ai-task watch` without resubmitting",
+				map[string]any{
+					"taskId":     taskID,
+					"status":     task.Status,
+					"nextAction": "pinepix ai-task watch " + taskID + " --output json",
+				},
 			)
 		}
 		waitDur := interval
@@ -1036,7 +1202,15 @@ func (a *App) watchAsyncAiTask(
 		}
 		if err := slp.Sleep(ctx, waitDur); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				return nil, meta, exitcode.TimeoutError("ASYNC_TASK_TIMEOUT", "async AI task watch interrupted", map[string]any{"taskId": taskID})
+				return nil, meta, exitcode.TimeoutError(
+					"ASYNC_TASK_TIMEOUT",
+					"async AI task watch interrupted; resume with `pinepix ai-task watch` without resubmitting",
+					map[string]any{
+						"taskId":     taskID,
+						"status":     task.Status,
+						"nextAction": "pinepix ai-task watch " + taskID + " --output json",
+					},
+				)
 			}
 			return nil, meta, err
 		}

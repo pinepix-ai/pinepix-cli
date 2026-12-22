@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
 	"github.com/pinepix-ai/pinepix-cli/internal/auth"
@@ -663,6 +664,7 @@ func TestPhase1ServerContractAlignment(t *testing.T) {
 func TestAllLeafCommandsHaveSchema(t *testing.T) {
 	app, _, _, _, _ := newTestApp(t, "http://127.0.0.1:1")
 	root := app.NewRootCmd()
+	seenCommands := make(map[string]struct{})
 
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
@@ -671,9 +673,24 @@ func TestAllLeafCommandsHaveSchema(t *testing.T) {
 		}
 		if len(cmd.Commands()) == 0 && cmd.RunE != nil {
 			path := strings.TrimPrefix(cmd.CommandPath(), "pinepix ")
-			if _, ok := schema.Lookup(strings.Fields(path)); !ok {
+			seenCommands[path] = struct{}{}
+			s, ok := schema.Lookup(strings.Fields(path))
+			if !ok {
 				t.Errorf("leaf command %q is missing from internal/schema/registry.go", path)
+				return
 			}
+			paramSet := make(map[string]struct{}, len(s.Params))
+			for _, p := range s.Params {
+				paramSet[p.Name] = struct{}{}
+			}
+			cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+				if f.Name == "help" {
+					return
+				}
+				if _, exists := paramSet[f.Name]; !exists {
+					t.Errorf("leaf command %q flag --%s is missing from schema Params", path, f.Name)
+				}
+			})
 			return
 		}
 		for _, sub := range cmd.Commands() {
@@ -681,6 +698,12 @@ func TestAllLeafCommandsHaveSchema(t *testing.T) {
 		}
 	}
 	walk(root)
+
+	for _, s := range schema.List() {
+		if _, ok := seenCommands[s.Command]; !ok {
+			t.Errorf("schema registry entry %q does not match any Cobra leaf command", s.Command)
+		}
+	}
 }
 
 func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {

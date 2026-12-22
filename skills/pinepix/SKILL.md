@@ -15,12 +15,12 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 
 1. **Orient once per session**: run `pinepix briefing --output json` to check default models, off-peak `--channel slow` discounts, and CLI upgrade hints. For unfamiliar flags, run `pinepix schema <subcmd> --output json` instead of guessing.
 2. **Ensure authentication**: if any command exits `11` (`AUTH_REQUIRED`), follow [`references/auth-and-safety.md`](references/auth-and-safety.md) (Device Flow `auth login` + `auth wait --device-code`, or stdin `auth set-key`). Never paste tokens or API keys into shell arguments or files.
-3. **Stage local assets first**: upload local reference images/videos/audio or remote HTTP(S) URLs concurrently with `pinepix media stage <file-or-url...> --output json`. The CLI runs a two-step presigned upload + confirm flow (marked temporary so it does not pollute permanent libraries) and returns real Snowflake `assetId`s ready for `--first-frame`, `--last-frame`, `--ref`, `--ref-video`, `--ref-audio`, `--source`, or `--video`.
+3. **Stage local assets first**: upload local reference images/videos/audio or remote HTTP(S) URLs concurrently with `pinepix media stage <file-or-url...> --output json`. The CLI runs a two-step presigned upload + confirm flow (marked temporary so it does not pollute permanent libraries) and returns real Snowflake `assetId`s ready for `--first-frame`, `--last-frame`, `--ref`, `--ref-video`, `--ref-audio`, `--source`, or `--video`. To inspect or keep assets permanently, use `pinepix media list|get|promote|delete`.
 4. **Estimate before spending**: run `pinepix estimate --type <image|video|remove-background|dub|translate> --model <m> --channel <normal|slow> [--resolution <r>] [--duration <s>] [--aspect-ratio <ar>] [--asset-id <id>] --output json` for multi-asset, dub, translate, or video workloads, and recommend `--channel slow` for non-urgent video batches.
 5. **Submit with ceiling, idempotency, and task attribution**:
    - Pass `--credit-ceiling <n>` when the user already approved a budget, or let the server enforce its threshold.
    - Specify `--resolution` on `image run` (default `1K`) or `video run` when quality matters.
-   - Use `--no-wait` for long video/remake/translate jobs and follow up with `pinepix job watch <jobId> --output json` (auto-retries transient 5xx/network glitches).
+   - Use `--no-wait` for long video/remake/translate/drama jobs and follow up with `pinepix job watch <jobId> --output json` (or `pinepix ai-task watch <taskId> --output json` for async AI tasks like `pdp plan`/`pdp generate`/`product selling-points`).
    - For multi-step work, pass global `--task <key>` (or export `PINEPIX_TASK`) so related jobs share `X-Pinepix-Task`. Reconcile with `pinepix task list --output json` and `pinepix task billing <taskKey> --output json`.
 6. **Verify local delivery**: download finished outputs via `pinepix job download <jobId> --out <path> [--asset-id <id>] --output json` (or `--all --out-dir <dir>` for multi-image jobs like `--count 4`) and confirm `bytesWritten > 0` before reporting completion.
 
@@ -31,10 +31,10 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 | `0` | Success | Read `.data` (use `--jq` on large payloads). |
 | `1` | Generic/unknown error | Never blindly replay a write. Query remote status with the original `jobId` or `idempotencyKey`. |
 | `2` | Invalid arguments/schema | Inspect `pinepix schema <subcmd> --output json`, fix flags, and retry. |
-| `10` | **Human confirmation required** | Present `error.details` (`estimatedCredits`, `minimumCreditCeiling`, `currentAvailableCredits`, `rechargeUrl`) to the user. After explicit approval, retry with `--credit-ceiling <n>` and the exact returned `--idempotency-key` (or `--yes` for `job cancel`). |
+| `10` | **Human confirmation required** | Present `error.details` (`estimatedCredits`, `minimumCreditCeiling`, `currentAvailableCredits`, `rechargeUrl`) to the user. After explicit approval, retry with `--credit-ceiling <n>` and the exact returned `--idempotency-key` (or `--yes` for `job cancel` / `media delete`). |
 | `11` | **Authentication required** | Run `pinepix auth login` + `pinepix auth wait --device-code <code>` and resume. |
 | `13` | **Policy / balance / limit blocked** | Stop immediately and report the exact reason (recharge link, plan upgrade, or contact team admin). Do not retry. |
-| `20` | **Wait timed out** | Keep waiting with the same `jobId` (`pinepix job watch <jobId>`), AsyncAiTask id (`pdp plan` / `pdp generate`), or `deviceCode` (`pinepix auth wait --device-code <code>`). Never resubmit. |
+| `20` | **Wait timed out** | Keep waiting with the same `jobId` (`pinepix job watch <jobId>`), `taskId` (`pinepix ai-task watch <taskId>`), or `deviceCode` (`pinepix auth wait --device-code <code>`). Never resubmit. |
 
 ## References & Companion Skills (Load Only When Needed)
 
