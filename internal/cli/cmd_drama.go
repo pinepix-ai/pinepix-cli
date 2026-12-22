@@ -79,6 +79,75 @@ func (a *App) newDramaCmd() *cobra.Command {
 	initCmd.Flags().StringVar(&initTitle, "title", "", "Drama project title")
 
 	var (
+		createTitle      string
+		createKind       string
+		createSourceType string
+		createSourceID   string
+		createSourceText string
+		createSourceFile string
+		createSettings   string
+		createExtra      string
+	)
+	createCmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create a remote drama project via POST /v1/drama/projects",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if strings.TrimSpace(createTitle) == "" {
+				return exitcode.InvalidArg("--title is required")
+			}
+			kind := strings.ToUpper(strings.TrimSpace(createKind))
+			if kind != "STORY" && kind != "COMMERCE" {
+				return exitcode.InvalidArg("--kind must be STORY or COMMERCE")
+			}
+			sourceType := strings.ToUpper(strings.TrimSpace(createSourceType))
+			switch sourceType {
+			case "IDEA", "NOVEL", "SCRIPT", "PRODUCT":
+			default:
+				return exitcode.InvalidArg("--source-type must be IDEA, NOVEL, SCRIPT, or PRODUCT")
+			}
+			payload := map[string]any{
+				"title":      strings.TrimSpace(createTitle),
+				"kind":       kind,
+				"sourceType": sourceType,
+			}
+			if strings.TrimSpace(createSourceID) != "" {
+				payload["sourceFileId"] = strings.TrimSpace(createSourceID)
+			}
+			sourceText := strings.TrimSpace(createSourceText)
+			if strings.TrimSpace(createSourceFile) != "" {
+				b, err := os.ReadFile(strings.TrimSpace(createSourceFile))
+				if err != nil {
+					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", "failed reading --source-file", err)
+				}
+				sourceText = strings.TrimSpace(string(b))
+			}
+			if sourceText != "" {
+				payload["sourceText"] = sourceText
+			}
+			if strings.TrimSpace(createSettings) != "" {
+				settings, err := parseJSONMapOrDefault(createSettings, nil)
+				if err != nil {
+					return err
+				}
+				payload["settings"] = settings
+			}
+			if err := mergeExtraJSON(payload, createExtra); err != nil {
+				return err
+			}
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost, "/v1/drama/projects", payload, false)
+		},
+	}
+	createCmd.Flags().StringVar(&createTitle, "title", "", "Drama project title (required)")
+	createCmd.Flags().StringVar(&createKind, "kind", "STORY", "Drama kind: STORY | COMMERCE")
+	createCmd.Flags().StringVar(&createSourceType, "source-type", "SCRIPT", "Drama source type: IDEA | NOVEL | SCRIPT | PRODUCT")
+	createCmd.Flags().StringVar(&createSourceID, "source-file-id", "", "Registered source file ID from `pinepix drama source-register`")
+	createCmd.Flags().StringVar(&createSourceText, "source-text", "", "Optional inline source idea/script text")
+	createCmd.Flags().StringVar(&createSourceFile, "source-file", "", "Optional local text/Markdown file read into sourceText")
+	createCmd.Flags().StringVar(&createSettings, "settings", "", "Optional DramaSettings JSON object")
+	createCmd.Flags().StringVar(&createExtra, "extra", "", "Additional JSON fields for CreateProjectRequest")
+
+	var (
 		listLimit  int
 		listCursor string
 	)
@@ -307,35 +376,44 @@ func (a *App) newDramaCmd() *cobra.Command {
 			}
 
 			pushed := make([]map[string]any, 0)
+			skipped := make([]map[string]any, 0)
 			var lastReqID string
 
 			// 1. Push cast/bible.json if present with non-null bible and version
 			biblePath := filepath.Join(workspace, "cast", "bible.json")
 			if localBible, ok, err := readJSONMapIfExists(biblePath); err != nil {
 				return err
-			} else if ok && localBible["bible"] != nil && localBible["version"] != nil {
-				body := map[string]any{
-					"version": localBible["version"],
-					"bible":   localBible["bible"],
-				}
-				if a.flags.DryRun {
-					pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "dryRun": true})
-				} else {
-					var updated map[string]any
-					meta, err := client.DoJSON(cmd.Context(), http.MethodPut,
-						"/v1/drama/projects/"+url.PathEscape(projectID)+"/bible", body, &updated, nil)
-					if err != nil {
-						return err
-					}
-					if meta != nil && meta.RequestID != "" {
-						lastReqID = meta.RequestID
-					}
-					_, _ = writeJSONWithArchive(biblePath, map[string]any{
-						"projectId": projectID,
-						"version":   updated["version"],
-						"bible":     updated["bible"],
+			} else if ok {
+				if localBible["version"] == nil || localBible["bible"] == nil {
+					skipped = append(skipped, map[string]any{
+						"artifact": "bible",
+						"path":     biblePath,
+						"reason":   "missing required version or bible field (run `pinepix drama diff <projectId> --pull` first)",
 					})
-					pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "newVersion": updated["version"]})
+				} else {
+					body := map[string]any{
+						"version": localBible["version"],
+						"bible":   localBible["bible"],
+					}
+					if a.flags.DryRun {
+						pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "dryRun": true})
+					} else {
+						var updated map[string]any
+						meta, err := client.DoJSON(cmd.Context(), http.MethodPut,
+							"/v1/drama/projects/"+url.PathEscape(projectID)+"/bible", body, &updated, nil)
+						if err != nil {
+							return err
+						}
+						if meta != nil && meta.RequestID != "" {
+							lastReqID = meta.RequestID
+						}
+						_, _ = writeJSONWithArchive(biblePath, map[string]any{
+							"projectId": projectID,
+							"version":   updated["version"],
+							"bible":     updated["bible"],
+						})
+						pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "newVersion": updated["version"]})
+					}
 				}
 			}
 
@@ -346,8 +424,16 @@ func (a *App) newDramaCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if !ok {
+					continue
+				}
 				epNum := intFromAny(localScript["episodeNumber"])
-				if !ok || epNum <= 0 || localScript["script"] == nil || localScript["version"] == nil {
+				if epNum <= 0 || localScript["script"] == nil || localScript["version"] == nil {
+					skipped = append(skipped, map[string]any{
+						"artifact": "script",
+						"path":     sp,
+						"reason":   "missing required episodeNumber, version, or script field",
+					})
 					continue
 				}
 				body := map[string]any{
@@ -384,8 +470,16 @@ func (a *App) newDramaCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				if !ok {
+					continue
+				}
 				epNum := intFromAny(localBoard["episodeNumber"])
-				if !ok || epNum <= 0 || localBoard["storyboard"] == nil || localBoard["version"] == nil {
+				if epNum <= 0 || localBoard["storyboard"] == nil || localBoard["version"] == nil {
+					skipped = append(skipped, map[string]any{
+						"artifact": "storyboard",
+						"path":     shp,
+						"reason":   "missing required episodeNumber, version, or storyboard field",
+					})
 					continue
 				}
 				body := map[string]any{
@@ -420,6 +514,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				"dir":       workspace,
 				"dryRun":    a.flags.DryRun,
 				"pushed":    pushed,
+				"skipped":   skipped,
 			})
 		},
 	}
@@ -450,15 +545,16 @@ func (a *App) newDramaCmd() *cobra.Command {
 	shotsCmd.Flags().IntVar(&shotsEpisode, "episode", 0, "Specific episode number (omit to list all episodes)")
 
 	var (
-		composeEpisode  int
-		composeTitle    string
-		composeRatio    string
-		composeClipsRaw string
-		composeMusicID  string
-		composeExtra    string
-		composeNoWait   bool
-		composeTimeout  time.Duration
-		composeInterval time.Duration
+		composeEpisode   int
+		composeTitle     string
+		composeRatio     string
+		composeClipsRaw  string
+		composeClipsFile string
+		composeMusicID   string
+		composeExtra     string
+		composeNoWait    bool
+		composeTimeout   time.Duration
+		composeInterval  time.Duration
 	)
 	composeCmd := &cobra.Command{
 		Use:   "compose <projectId>",
@@ -468,9 +564,17 @@ func (a *App) newDramaCmd() *cobra.Command {
 			if composeEpisode <= 0 {
 				return exitcode.InvalidArg("--episode must be >= 1")
 			}
+			clipsRaw := strings.TrimSpace(composeClipsRaw)
+			if strings.TrimSpace(composeClipsFile) != "" {
+				b, err := os.ReadFile(strings.TrimSpace(composeClipsFile))
+				if err != nil {
+					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", "failed reading --clips-file", err)
+				}
+				clipsRaw = strings.TrimSpace(string(b))
+			}
 			var clips any
-			if strings.TrimSpace(composeClipsRaw) != "" {
-				if err := json.Unmarshal([]byte(composeClipsRaw), &clips); err != nil {
+			if clipsRaw != "" {
+				if err := json.Unmarshal([]byte(clipsRaw), &clips); err != nil {
 					return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "--clips must be a valid JSON array", err)
 				}
 			}
@@ -493,7 +597,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				return err
 			}
 			if payload["clips"] == nil {
-				return exitcode.InvalidArg("--clips JSON array (or clips inside --extra) is required")
+				return exitcode.InvalidArg("--clips, --clips-file, or clips inside --extra is required")
 			}
 			return a.submitBillableJob(
 				cmd.Context(),
@@ -509,15 +613,483 @@ func (a *App) newDramaCmd() *cobra.Command {
 	composeCmd.Flags().IntVar(&composeEpisode, "episode", 1, "Target episode number (episodeNumber)")
 	composeCmd.Flags().StringVar(&composeTitle, "title", "", "Optional export title")
 	composeCmd.Flags().StringVar(&composeRatio, "aspect-ratio", "", "Optional export aspect ratio")
-	composeCmd.Flags().StringVar(&composeClipsRaw, "clips", "", "JSON array of ExportClip objects")
+	composeCmd.Flags().StringVar(&composeClipsRaw, "clips", "", "JSON array of ExportClip: [{videoAssetId, audioAssetId?, durationSeconds, offsetSeconds?, dialogue?, nativeAudio?, subtitleSegments?:[{startSeconds,endSeconds,text}]}]")
+	composeCmd.Flags().StringVar(&composeClipsFile, "clips-file", "", "Path to JSON file containing ExportClip array")
 	composeCmd.Flags().StringVar(&composeMusicID, "music-asset", "", "Optional background music asset ID")
 	composeCmd.Flags().StringVar(&composeExtra, "extra", "", "Additional JSON fields for SubmitExportJobRequest")
 	composeCmd.Flags().BoolVar(&composeNoWait, "no-wait", false, "Return immediately with jobId")
 	composeCmd.Flags().DurationVar(&composeTimeout, "timeout", 15*time.Minute, "Maximum wait duration")
 	composeCmd.Flags().DurationVar(&composeInterval, "interval", 5*time.Second, "Polling interval")
 
+	var (
+		jyEpisode int
+		jyTitle   string
+		jyTarget  string
+	)
+	exportJianyingCmd := &cobra.Command{
+		Use:   "export-jianying <projectId>",
+		Short: "Export a drama episode timeline as a Jianying Pro / CapCut draft archive",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if jyEpisode <= 0 {
+				return exitcode.InvalidArg("--episode must be >= 1")
+			}
+			payload := map[string]any{}
+			if strings.TrimSpace(jyTitle) != "" {
+				payload["title"] = strings.TrimSpace(jyTitle)
+			}
+			if strings.TrimSpace(jyTarget) != "" {
+				payload["target"] = strings.TrimSpace(jyTarget)
+			}
+			endpoint := fmt.Sprintf("/v1/drama/projects/%s/episodes/%d/jianying-draft",
+				url.PathEscape(args[0]), jyEpisode)
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost, endpoint, payload, false)
+		},
+	}
+	exportJianyingCmd.Flags().IntVar(&jyEpisode, "episode", 1, "Target episode number")
+	exportJianyingCmd.Flags().StringVar(&jyTitle, "title", "", "Optional Jianying draft title")
+	exportJianyingCmd.Flags().StringVar(&jyTarget, "target", "", "Optional target client (e.g. jianying, capcut)")
+
 	budgetCmd := a.newDramaBudgetCmd()
-	cmd.AddCommand(initCmd, listCmd, getCmd, sourceCmd, diffCmd, pushCmd, shotsCmd, budgetCmd, composeCmd)
+	generateCmd := a.newDramaGenerateCmd()
+	shotCmd := a.newDramaShotCmd()
+	cmd.AddCommand(
+		initCmd,
+		createCmd,
+		listCmd,
+		getCmd,
+		sourceCmd,
+		diffCmd,
+		pushCmd,
+		shotsCmd,
+		generateCmd,
+		shotCmd,
+		budgetCmd,
+		composeCmd,
+		exportJianyingCmd,
+	)
+	return cmd
+}
+
+func (a *App) newDramaGenerateCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "generate",
+		Short: "Generate drama bible, episode scripts, and storyboards via AI planning jobs",
+	}
+
+	var (
+		bibleNoWait   bool
+		bibleTimeout  time.Duration
+		bibleInterval time.Duration
+	)
+	bibleCmd := &cobra.Command{
+		Use:   "bible <projectId>",
+		Short: "Generate season bible via POST /v1/drama/projects/{id}/bible/generate",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.submitBillableJob(
+				cmd.Context(),
+				cmd.CommandPath(),
+				"/v1/drama/projects/"+url.PathEscape(args[0])+"/bible/generate",
+				nil,
+				bibleNoWait,
+				bibleInterval,
+				bibleTimeout,
+			)
+		},
+	}
+	bibleCmd.Flags().BoolVar(&bibleNoWait, "no-wait", false, "Return immediately with jobId")
+	bibleCmd.Flags().DurationVar(&bibleTimeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	bibleCmd.Flags().DurationVar(&bibleInterval, "interval", 3*time.Second, "Polling interval")
+
+	var (
+		scriptEpisode  int
+		scriptNoWait   bool
+		scriptTimeout  time.Duration
+		scriptInterval time.Duration
+	)
+	scriptCmd := &cobra.Command{
+		Use:   "script <projectId>",
+		Short: "Generate an episode script via POST /v1/drama/projects/{id}/episodes/{n}/script/generate",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if scriptEpisode <= 0 {
+				return exitcode.InvalidArg("--episode must be >= 1")
+			}
+			endpoint := fmt.Sprintf("/v1/drama/projects/%s/episodes/%d/script/generate",
+				url.PathEscape(args[0]), scriptEpisode)
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), endpoint, nil, scriptNoWait, scriptInterval, scriptTimeout)
+		},
+	}
+	scriptCmd.Flags().IntVar(&scriptEpisode, "episode", 1, "Target episode number")
+	scriptCmd.Flags().BoolVar(&scriptNoWait, "no-wait", false, "Return immediately with jobId")
+	scriptCmd.Flags().DurationVar(&scriptTimeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	scriptCmd.Flags().DurationVar(&scriptInterval, "interval", 3*time.Second, "Polling interval")
+
+	var (
+		boardEpisode  int
+		boardNoWait   bool
+		boardTimeout  time.Duration
+		boardInterval time.Duration
+	)
+	storyboardCmd := &cobra.Command{
+		Use:   "storyboard <projectId>",
+		Short: "Generate an episode storyboard via POST /v1/drama/projects/{id}/episodes/{n}/storyboard/generate",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if boardEpisode <= 0 {
+				return exitcode.InvalidArg("--episode must be >= 1")
+			}
+			endpoint := fmt.Sprintf("/v1/drama/projects/%s/episodes/%d/storyboard/generate",
+				url.PathEscape(args[0]), boardEpisode)
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), endpoint, nil, boardNoWait, boardInterval, boardTimeout)
+		},
+	}
+	storyboardCmd.Flags().IntVar(&boardEpisode, "episode", 1, "Target episode number")
+	storyboardCmd.Flags().BoolVar(&boardNoWait, "no-wait", false, "Return immediately with jobId")
+	storyboardCmd.Flags().DurationVar(&boardTimeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	storyboardCmd.Flags().DurationVar(&boardInterval, "interval", 3*time.Second, "Polling interval")
+
+	cmd.AddCommand(bibleCmd, scriptCmd, storyboardCmd)
+	return cmd
+}
+
+func (a *App) newDramaShotCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "shot",
+		Short: "Inspect shot video-spec and dispatch shot-level image/tts/video/lipsync/transcribe jobs",
+	}
+
+	var (
+		specEpisode int
+		specShotID  string
+	)
+	videoSpecCmd := &cobra.Command{
+		Use:   "video-spec <projectId>",
+		Short: "Fetch assembled video generation spec for a shot (GET .../shots/{shotId}/video-spec)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if specEpisode <= 0 || strings.TrimSpace(specShotID) == "" {
+				return exitcode.InvalidArg("--episode (>= 1) and --shot are required")
+			}
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			endpoint := fmt.Sprintf("/v1/drama/projects/%s/episodes/%d/shots/%s/video-spec",
+				url.PathEscape(args[0]), specEpisode, url.PathEscape(strings.TrimSpace(specShotID)))
+			var resp any
+			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, endpoint, nil, &resp, nil)
+			if err != nil {
+				return err
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+		},
+	}
+	videoSpecCmd.Flags().IntVar(&specEpisode, "episode", 1, "Episode number")
+	videoSpecCmd.Flags().StringVar(&specShotID, "shot", "", "Shot ID (required)")
+
+	var (
+		imgEpisode  int
+		imgSubject  string
+		imgPrompt   string
+		imgRes      string
+		imgRatio    string
+		imgRefs     []string
+		imgCacheKey string
+		imgExtra    string
+		imgNoWait   bool
+		imgTimeout  time.Duration
+		imgInterval time.Duration
+	)
+	imageCmd := &cobra.Command{
+		Use:   "image <projectId>",
+		Short: "Submit a drama image job (character sheet / scene / shot keyframe) via POST .../jobs/image",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(imgSubject) == "" || strings.TrimSpace(imgPrompt) == "" {
+				return exitcode.InvalidArg("--subject and --prompt are required")
+			}
+			payload := map[string]any{
+				"subject": strings.TrimSpace(imgSubject),
+				"prompt":  imgPrompt,
+			}
+			if imgEpisode > 0 {
+				payload["episodeNumber"] = imgEpisode
+			}
+			if strings.TrimSpace(imgRes) != "" {
+				payload["resolution"] = strings.TrimSpace(imgRes)
+			}
+			if strings.TrimSpace(imgRatio) != "" {
+				payload["aspectRatio"] = strings.TrimSpace(imgRatio)
+			}
+			if len(imgRefs) > 0 {
+				payload["referenceAssetIds"] = imgRefs
+			}
+			if strings.TrimSpace(imgCacheKey) != "" {
+				payload["cacheKey"] = strings.TrimSpace(imgCacheKey)
+			}
+			if err := mergeExtraJSON(payload, imgExtra); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(),
+				"/v1/drama/projects/"+url.PathEscape(args[0])+"/jobs/image",
+				payload, imgNoWait, imgInterval, imgTimeout)
+		},
+	}
+	imageCmd.Flags().IntVar(&imgEpisode, "episode", 0, "Optional episode number")
+	imageCmd.Flags().StringVar(&imgSubject, "subject", "", "Job subject key (e.g. shot-01, char-hero) (required)")
+	imageCmd.Flags().StringVar(&imgPrompt, "prompt", "", "Image generation prompt (required)")
+	imageCmd.Flags().StringVar(&imgRes, "resolution", "", "Optional image resolution (e.g. 1K, 2K)")
+	imageCmd.Flags().StringVar(&imgRatio, "aspect-ratio", "", "Optional aspect ratio (e.g. 9:16, 16:9)")
+	imageCmd.Flags().StringSliceVar(&imgRefs, "ref", nil, "Reference asset IDs (referenceAssetIds)")
+	imageCmd.Flags().StringVar(&imgCacheKey, "cache-key", "", "Optional cache key for idempotent reuse")
+	imageCmd.Flags().StringVar(&imgExtra, "extra", "", "Additional JSON fields for SubmitImageJobRequest")
+	imageCmd.Flags().BoolVar(&imgNoWait, "no-wait", false, "Return immediately with jobId")
+	imageCmd.Flags().DurationVar(&imgTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
+	imageCmd.Flags().DurationVar(&imgInterval, "interval", 3*time.Second, "Polling interval")
+
+	var (
+		ttsEpisode  int
+		ttsSubject  string
+		ttsText     string
+		ttsVoiceID  string
+		ttsModelID  string
+		ttsLanguage string
+		ttsCacheKey string
+		ttsExtra    string
+		ttsNoWait   bool
+		ttsTimeout  time.Duration
+		ttsInterval time.Duration
+	)
+	ttsCmd := &cobra.Command{
+		Use:   "tts <projectId>",
+		Short: "Submit a drama shot TTS job via POST .../jobs/tts",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(ttsSubject) == "" || strings.TrimSpace(ttsText) == "" || strings.TrimSpace(ttsVoiceID) == "" {
+				return exitcode.InvalidArg("--subject, --text, and --voice-id are required")
+			}
+			payload := map[string]any{
+				"subject": strings.TrimSpace(ttsSubject),
+				"text":    ttsText,
+				"voiceId": strings.TrimSpace(ttsVoiceID),
+			}
+			if ttsEpisode > 0 {
+				payload["episodeNumber"] = ttsEpisode
+			}
+			if strings.TrimSpace(ttsModelID) != "" {
+				payload["modelId"] = strings.TrimSpace(ttsModelID)
+			}
+			if strings.TrimSpace(ttsLanguage) != "" {
+				payload["language"] = strings.TrimSpace(ttsLanguage)
+			}
+			if strings.TrimSpace(ttsCacheKey) != "" {
+				payload["cacheKey"] = strings.TrimSpace(ttsCacheKey)
+			}
+			if err := mergeExtraJSON(payload, ttsExtra); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(),
+				"/v1/drama/projects/"+url.PathEscape(args[0])+"/jobs/tts",
+				payload, ttsNoWait, ttsInterval, ttsTimeout)
+		},
+	}
+	ttsCmd.Flags().IntVar(&ttsEpisode, "episode", 0, "Optional episode number")
+	ttsCmd.Flags().StringVar(&ttsSubject, "subject", "", "Job subject key (e.g. shot-01-line-1) (required)")
+	ttsCmd.Flags().StringVar(&ttsText, "text", "", "Dialogue line text (required)")
+	ttsCmd.Flags().StringVar(&ttsVoiceID, "voice-id", "", "Voice ID (required)")
+	ttsCmd.Flags().StringVar(&ttsModelID, "model", "", "Optional TTS modelId")
+	ttsCmd.Flags().StringVar(&ttsLanguage, "language", "", "Optional language code")
+	ttsCmd.Flags().StringVar(&ttsCacheKey, "cache-key", "", "Optional cache key")
+	ttsCmd.Flags().StringVar(&ttsExtra, "extra", "", "Additional JSON fields for SubmitTtsJobRequest")
+	ttsCmd.Flags().BoolVar(&ttsNoWait, "no-wait", false, "Return immediately with jobId")
+	ttsCmd.Flags().DurationVar(&ttsTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
+	ttsCmd.Flags().DurationVar(&ttsInterval, "interval", 2*time.Second, "Polling interval")
+
+	var (
+		vidEpisode  int
+		vidSubject  string
+		vidPrompt   string
+		vidDuration int
+		vidRatio    string
+		vidRes      string
+		vidRefs     []string
+		vidCharRefs []string
+		vidAudios   []string
+		vidCacheKey string
+		vidExtra    string
+		vidNoWait   bool
+		vidTimeout  time.Duration
+		vidInterval time.Duration
+	)
+	videoCmd := &cobra.Command{
+		Use:   "video <projectId>",
+		Short: "Submit a drama shot video job via POST .../jobs/video",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if vidEpisode <= 0 || strings.TrimSpace(vidSubject) == "" || strings.TrimSpace(vidPrompt) == "" || vidDuration <= 0 {
+				return exitcode.InvalidArg("--episode (>= 1), --subject, --prompt, and --duration (> 0) are required")
+			}
+			payload := map[string]any{
+				"episodeNumber":   vidEpisode,
+				"subject":         strings.TrimSpace(vidSubject),
+				"prompt":          vidPrompt,
+				"durationSeconds": vidDuration,
+			}
+			if strings.TrimSpace(vidRatio) != "" {
+				payload["aspectRatio"] = strings.TrimSpace(vidRatio)
+			}
+			if strings.TrimSpace(vidRes) != "" {
+				payload["resolution"] = strings.TrimSpace(vidRes)
+			}
+			var refImgs []map[string]any
+			for _, id := range vidRefs {
+				if trimmed := strings.TrimSpace(id); trimmed != "" {
+					refImgs = append(refImgs, map[string]any{"assetId": trimmed, "character": false})
+				}
+			}
+			for _, id := range vidCharRefs {
+				if trimmed := strings.TrimSpace(id); trimmed != "" {
+					refImgs = append(refImgs, map[string]any{"assetId": trimmed, "character": true})
+				}
+			}
+			if len(refImgs) > 0 {
+				payload["referenceImages"] = refImgs
+			}
+			if len(vidAudios) > 0 {
+				payload["referenceAudioAssetIds"] = vidAudios
+			}
+			if strings.TrimSpace(vidCacheKey) != "" {
+				payload["cacheKey"] = strings.TrimSpace(vidCacheKey)
+			}
+			if err := mergeExtraJSON(payload, vidExtra); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(),
+				"/v1/drama/projects/"+url.PathEscape(args[0])+"/jobs/video",
+				payload, vidNoWait, vidInterval, vidTimeout)
+		},
+	}
+	videoCmd.Flags().IntVar(&vidEpisode, "episode", 1, "Episode number (>= 1)")
+	videoCmd.Flags().StringVar(&vidSubject, "subject", "", "Shot subject key (required)")
+	videoCmd.Flags().StringVar(&vidPrompt, "prompt", "", "Video generation prompt (required)")
+	videoCmd.Flags().IntVar(&vidDuration, "duration", 5, "Clip duration in seconds (1-60)")
+	videoCmd.Flags().StringVar(&vidRatio, "aspect-ratio", "", "Optional aspect ratio")
+	videoCmd.Flags().StringVar(&vidRes, "resolution", "", "Optional resolution")
+	videoCmd.Flags().StringSliceVar(&vidRefs, "ref", nil, "Scene/prop reference image asset IDs (character=false)")
+	videoCmd.Flags().StringSliceVar(&vidCharRefs, "ref-character", nil, "Character reference image asset IDs (character=true)")
+	videoCmd.Flags().StringSliceVar(&vidAudios, "ref-audio", nil, "Reference audio asset IDs (referenceAudioAssetIds)")
+	videoCmd.Flags().StringVar(&vidCacheKey, "cache-key", "", "Optional cache key")
+	videoCmd.Flags().StringVar(&vidExtra, "extra", "", "Additional JSON fields for SubmitVideoJobRequest")
+	videoCmd.Flags().BoolVar(&vidNoWait, "no-wait", false, "Return immediately with jobId")
+	videoCmd.Flags().DurationVar(&vidTimeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	videoCmd.Flags().DurationVar(&vidInterval, "interval", 3*time.Second, "Polling interval")
+
+	var (
+		lipEpisode  int
+		lipSubject  string
+		lipVideoID  string
+		lipAudioID  string
+		lipOffset   float64
+		lipDuration float64
+		lipCacheKey string
+		lipExtra    string
+		lipNoWait   bool
+		lipTimeout  time.Duration
+		lipInterval time.Duration
+	)
+	lipsyncCmd := &cobra.Command{
+		Use:   "lipsync <projectId>",
+		Short: "Submit a drama shot lipsync job via POST .../jobs/lipsync",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if lipEpisode <= 0 || strings.TrimSpace(lipSubject) == "" || strings.TrimSpace(lipVideoID) == "" || strings.TrimSpace(lipAudioID) == "" || lipDuration <= 0 {
+				return exitcode.InvalidArg("--episode (>= 1), --subject, --video, --audio, and --duration (> 0) are required")
+			}
+			payload := map[string]any{
+				"episodeNumber":   lipEpisode,
+				"subject":         strings.TrimSpace(lipSubject),
+				"videoAssetId":    strings.TrimSpace(lipVideoID),
+				"audioAssetId":    strings.TrimSpace(lipAudioID),
+				"offsetSeconds":   lipOffset,
+				"durationSeconds": lipDuration,
+			}
+			if strings.TrimSpace(lipCacheKey) != "" {
+				payload["cacheKey"] = strings.TrimSpace(lipCacheKey)
+			}
+			if err := mergeExtraJSON(payload, lipExtra); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(),
+				"/v1/drama/projects/"+url.PathEscape(args[0])+"/jobs/lipsync",
+				payload, lipNoWait, lipInterval, lipTimeout)
+		},
+	}
+	lipsyncCmd.Flags().IntVar(&lipEpisode, "episode", 1, "Episode number (>= 1)")
+	lipsyncCmd.Flags().StringVar(&lipSubject, "subject", "", "Shot subject key (required)")
+	lipsyncCmd.Flags().StringVar(&lipVideoID, "video", "", "Source shot video asset ID (videoAssetId)")
+	lipsyncCmd.Flags().StringVar(&lipAudioID, "audio", "", "TTS audio asset ID (audioAssetId)")
+	lipsyncCmd.Flags().Float64Var(&lipOffset, "offset", 0, "Audio offset in seconds")
+	lipsyncCmd.Flags().Float64Var(&lipDuration, "duration", 0, "Lipsync duration in seconds (> 0)")
+	lipsyncCmd.Flags().StringVar(&lipCacheKey, "cache-key", "", "Optional cache key")
+	lipsyncCmd.Flags().StringVar(&lipExtra, "extra", "", "Additional JSON fields for SubmitLipsyncJobRequest")
+	lipsyncCmd.Flags().BoolVar(&lipNoWait, "no-wait", false, "Return immediately with jobId")
+	lipsyncCmd.Flags().DurationVar(&lipTimeout, "timeout", 10*time.Minute, "Maximum wait duration")
+	lipsyncCmd.Flags().DurationVar(&lipInterval, "interval", 3*time.Second, "Polling interval")
+
+	var (
+		asrEpisode  int
+		asrSubject  string
+		asrVideoID  string
+		asrLanguage string
+		asrDuration int
+		asrCacheKey string
+		asrExtra    string
+		asrNoWait   bool
+		asrTimeout  time.Duration
+		asrInterval time.Duration
+	)
+	transcribeCmd := &cobra.Command{
+		Use:   "transcribe <projectId>",
+		Short: "Submit a drama shot transcribe/subtitle alignment job via POST .../jobs/transcribe",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if asrEpisode <= 0 || strings.TrimSpace(asrSubject) == "" || strings.TrimSpace(asrVideoID) == "" || asrDuration <= 0 {
+				return exitcode.InvalidArg("--episode (>= 1), --subject, --video, and --duration (> 0) are required")
+			}
+			payload := map[string]any{
+				"episodeNumber":   asrEpisode,
+				"subject":         strings.TrimSpace(asrSubject),
+				"videoAssetId":    strings.TrimSpace(asrVideoID),
+				"durationSeconds": asrDuration,
+			}
+			if strings.TrimSpace(asrLanguage) != "" {
+				payload["language"] = strings.TrimSpace(asrLanguage)
+			}
+			if strings.TrimSpace(asrCacheKey) != "" {
+				payload["cacheKey"] = strings.TrimSpace(asrCacheKey)
+			}
+			if err := mergeExtraJSON(payload, asrExtra); err != nil {
+				return err
+			}
+			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(),
+				"/v1/drama/projects/"+url.PathEscape(args[0])+"/jobs/transcribe",
+				payload, asrNoWait, asrInterval, asrTimeout)
+		},
+	}
+	transcribeCmd.Flags().IntVar(&asrEpisode, "episode", 1, "Episode number (>= 1)")
+	transcribeCmd.Flags().StringVar(&asrSubject, "subject", "", "Shot subject key (required)")
+	transcribeCmd.Flags().StringVar(&asrVideoID, "video", "", "Shot video asset ID (videoAssetId)")
+	transcribeCmd.Flags().StringVar(&asrLanguage, "language", "", "Optional language code")
+	transcribeCmd.Flags().IntVar(&asrDuration, "duration", 0, "Clip duration in seconds (1-300)")
+	transcribeCmd.Flags().StringVar(&asrCacheKey, "cache-key", "", "Optional cache key")
+	transcribeCmd.Flags().StringVar(&asrExtra, "extra", "", "Additional JSON fields for SubmitTranscribeJobRequest")
+	transcribeCmd.Flags().BoolVar(&asrNoWait, "no-wait", false, "Return immediately with jobId")
+	transcribeCmd.Flags().DurationVar(&asrTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
+	transcribeCmd.Flags().DurationVar(&asrInterval, "interval", 3*time.Second, "Polling interval")
+
+	cmd.AddCommand(videoSpecCmd, imageCmd, ttsCmd, videoCmd, lipsyncCmd, transcribeCmd)
 	return cmd
 }
 

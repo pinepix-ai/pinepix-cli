@@ -3,6 +3,8 @@ package cli
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,7 +16,7 @@ import (
 func (a *App) newMediaCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "media",
-		Short: "Stage local media files or URLs into temporary Pine Pix staging storage",
+		Short: "Stage local media files/URLs and manage personal library assets (/v1/assets)",
 	}
 
 	var concurrency int
@@ -42,7 +44,129 @@ func (a *App) newMediaCmd() *cobra.Command {
 	}
 	stageCmd.Flags().IntVar(&concurrency, "concurrency", 4, "Maximum concurrent staging uploads")
 
-	cmd.AddCommand(stageCmd)
+	var (
+		listKind     string
+		listOrigins  []string
+		listFavorite bool
+		listKeyword  string
+		listSort     string
+		listCursor   string
+		listLimit    int
+	)
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List personal media library assets (GET /v1/assets)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			q := url.Values{}
+			if strings.TrimSpace(listKind) != "" {
+				q.Set("kind", strings.ToUpper(strings.TrimSpace(listKind)))
+			}
+			for _, o := range listOrigins {
+				if trimmed := strings.ToUpper(strings.TrimSpace(o)); trimmed != "" {
+					q.Add("origin", trimmed)
+				}
+			}
+			if cmd.Flags().Changed("favorite") {
+				q.Set("favorite", strconv.FormatBool(listFavorite))
+			}
+			if strings.TrimSpace(listKeyword) != "" {
+				q.Set("keyword", strings.TrimSpace(listKeyword))
+			}
+			if strings.TrimSpace(listSort) != "" {
+				q.Set("sort", strings.ToUpper(strings.TrimSpace(listSort)))
+			}
+			if strings.TrimSpace(listCursor) != "" {
+				q.Set("cursor", strings.TrimSpace(listCursor))
+			}
+			if listLimit > 0 {
+				q.Set("limit", strconv.Itoa(listLimit))
+			}
+			var resp any
+			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/assets", nil, &resp, &api.RequestOptions{Query: q})
+			if err != nil {
+				return err
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+		},
+	}
+	listCmd.Flags().StringVar(&listKind, "kind", "", "Filter by kind: IMAGE | VIDEO | AUDIO")
+	listCmd.Flags().StringSliceVar(&listOrigins, "origin", nil, "Optional AssetOrigin filter (repeatable)")
+	listCmd.Flags().BoolVar(&listFavorite, "favorite", false, "Filter favorite assets")
+	listCmd.Flags().StringVar(&listKeyword, "keyword", "", "Optional title keyword filter")
+	listCmd.Flags().StringVar(&listSort, "sort", "LATEST", "Sort order (e.g. LATEST)")
+	listCmd.Flags().StringVar(&listCursor, "cursor", "", "Pagination cursor")
+	listCmd.Flags().IntVar(&listLimit, "limit", 20, "Maximum assets to return")
+
+	getCmd := &cobra.Command{
+		Use:   "get <assetId>",
+		Short: "Fetch metadata for a single asset (GET /v1/assets/{id})",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, profile, err := a.newAPIClient()
+			if err != nil {
+				return err
+			}
+			var resp any
+			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/assets/"+url.PathEscape(strings.TrimSpace(args[0])), nil, &resp, nil)
+			if err != nil {
+				return err
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
+		},
+	}
+
+	promoteCmd := &cobra.Command{
+		Use:   "promote <assetId>",
+		Short: "Promote a temporary asset into the permanent personal asset library (POST /v1/assets/{id}/promote)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.submitIdempotentAction(
+				cmd.Context(),
+				cmd.CommandPath(),
+				http.MethodPost,
+				"/v1/assets/"+url.PathEscape(strings.TrimSpace(args[0]))+"/promote",
+				nil,
+				false,
+			)
+		},
+	}
+
+	var deleteYes bool
+	deleteCmd := &cobra.Command{
+		Use:   "delete <assetId>",
+		Short: "Move an asset into trash via DELETE /v1/assets/{id} (requires --yes confirmation)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			assetID := strings.TrimSpace(args[0])
+			if !deleteYes {
+				return exitcode.ConfirmationError(
+					"CONFIRMATION_REQUIRED",
+					"deleting an asset requires explicit confirmation; re-run with --yes",
+					map[string]any{
+						"assetId":    assetID,
+						"nextAction": "pinepix media delete " + assetID + " --yes --output json",
+					},
+					"",
+				)
+			}
+			return a.submitIdempotentAction(
+				cmd.Context(),
+				cmd.CommandPath(),
+				http.MethodDelete,
+				"/v1/assets/"+url.PathEscape(assetID),
+				nil,
+				false,
+			)
+		},
+	}
+	deleteCmd.Flags().BoolVar(&deleteYes, "yes", false, "Confirm moving the asset to trash")
+
+	cmd.AddCommand(stageCmd, listCmd, getCmd, promoteCmd, deleteCmd)
 	return cmd
 }
 

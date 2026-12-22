@@ -27,19 +27,22 @@ pinepix job download 190000000000000999 --out ./out/clip-01.mp4 --output json
 pinepix job download 190000000000000888 --all --out-dir ./out/batch --output json
 ```
 
-## Image Generation, Editing, Dubbing & Voice Replacement
+## Image Generation, Editing, Video Post-Processing, Dubbing & Assets
 
 - **Image generation**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --count 2 --ref <assetId> --output json`
 - **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
 - **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --channel slow --output json`
-- **Voice dubbing**: list voices via `pinepix voice list --output json`, then submit with `pinepix voice dub --video <videoAssetId> --language en --voice-id <id> --srt-file ./script.srt --no-wait --output json` (or `--text "..."` auto-wrapped as single-cue SRT).
+- **Video post-processing**: `pinepix video erase --video <id> --method AUTO --no-wait --output json`, `pinepix video enhance --video <id> --target 1080p --no-wait --output json`, `pinepix video trim --video <id> --start-ms 1000 --end-ms 6000 --output json`, `pinepix video reframe --video <id> --aspect-ratio 9:16 --no-wait --output json`
+- **Voice preflight, condense & dubbing**: check speech-rate fit with `pinepix voice preflight --video <id> --language en --srt-file ./script.srt --output json` (and shorten overflowing lines via `pinepix voice condense`), list voices via `pinepix voice list --output json`, then submit `pinepix voice dub --video <videoAssetId> --language en --voice-id <id> --srt-file ./script.srt --no-wait --output json`.
 - **Voice replacement**: list preset voices via `pinepix voice replace-voices --language zh --output json`, then run `pinepix voice replace --video <videoAssetId> --voice-id <id> --provider TENCENT_MPS --src-lang zh --no-wait --output json`.
+- **Personal asset library**: `pinepix media list --kind VIDEO --output json`, `pinepix media get <assetId> --output json`, `pinepix media promote <tempAssetId> --output json` (save temporary staged/draft asset permanently), `pinepix media delete <assetId> --yes --output json`.
 
 ## E-Commerce Vertical Workflows (See Also `pinepix-commerce` Skill)
 
-- **Managed viral-video remake**: `pinepix remake quote --source-asset <vidId> --output json` -> `pinepix remake run --source-asset <vidId> --product-id <prodId> --language en --country US --credit-ceiling <n> --output json` -> `pinepix remake status <remakeId> --output json`.
-- **Fast / multi-speaker video translation**: `pinepix translate quote --video <vidId> --burn-subtitle --output json` -> `pinepix translate run --video <vidId> --target-lang en --burn-subtitle --no-wait --output json` (or `pinepix translate multi create` + `confirm` for multi-speaker review).
-- **E-commerce PDP planning**: `pinepix pdp plan --product-name "<name>" --product-image <img1>,<img2> --selling-point "<pt>" --output json` (auto-polls `/v1/ai-tasks/{id}`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json` (async `/v1/ai-tasks/{id}`; `--no-wait` returns immediately; `--clean-base` sets `cleanBaseMode`).
+- **Product & character libraries**: `pinepix product list|get|create|selling-points|build-facts|confirm-facts` and `pinepix character list|get|create|voices`.
+- **Managed viral-video remake**: `pinepix remake quote --source-asset <vidId> --product-id <prodId> --output json` -> `pinepix remake run --source-asset <vidId> --product-id <prodId> --language en --country US --credit-ceiling <n> --output json` -> `pinepix remake status <remakeId> --output json`. If paused on `PAUSE_PEOPLE_ASSIGNMENT`, resolve via `pinepix remake assign-people <remakeId> --bindings '[...]' --output json`. Export Jianying/CapCut draft via `pinepix remake export-jianying <remakeId> --output json`.
+- **Fast / multi-speaker video translation**: `pinepix translate quote --video <vidId> --burn-subtitle --output json` -> `pinepix translate run --video <vidId> --target-lang en --burn-subtitle --no-wait --output json` (or `pinepix translate multi create|confirm|reopen|cancel|resume`). Download subtitles/audio tracks via `pinepix translate download <id> [--multi] --type subtitle|audio --out <path> --output json`.
+- **E-commerce PDP planning**: `pinepix pdp plan --product-id <prodId> --output json` (or `--product-name` + `--product-image`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json`. If `--no-wait` or exit `20` returns an `AsyncAiTask` ID, resume with `pinepix ai-task watch <taskId> --output json`.
 - **Multi-step billing attribution**: pass `--task remake:2026-12-21/u-1` (or `PINEPIX_TASK`) on each mutating command, then `pinepix task billing remake:2026-12-21/u-1 --output json`.
 
 ## FlowCanvas Bidirectional Sync & Team Space
@@ -47,12 +50,15 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 - **Canvas pull / push**: `pinepix canvas sync <projectId> --mode pull --file ./canvas.json --output json` and `pinepix canvas sync <projectId> --mode push --file ./canvas.json --output json` (uses optimistic lock `version` and archives previous local snapshots into `old/`).
 - **Team space**: `pinepix space info --output json`, `pinepix space folders --output json`, `pinepix space assets --output json`.
 
-## Local Markdown/JSON Drama Workspace (See Also `pinepix-drama` Skill)
+## Local JSON Drama Workspace & Shot Production (See Also `pinepix-drama` Skill)
 
-Initialize, pull/diff, edit locally, push with optimistic locking, confirm phase budgets, and export:
+Register script, create remote project, generate bible/script/storyboard, sync locally, produce shots, and export:
 
 ```bash
 pinepix drama init --dir ./my-drama --title "星海回响" --output json
+pinepix drama source-register --file ./my-drama/story/raw.md --output json
+pinepix drama create --title "星海回响" --kind STORY --source-type SCRIPT --source-file-id <sourceFileId> --output json
+pinepix drama generate bible <projectId> --no-wait --output json
 pinepix drama diff <projectId> --dir ./my-drama --pull --output json
 pinepix drama push <projectId> --dir ./my-drama --dry-run --output json
 pinepix drama budget quote <projectId> --phase PILOT --episodes 1 --output json

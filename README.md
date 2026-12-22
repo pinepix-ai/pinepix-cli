@@ -20,7 +20,7 @@ Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（�
 - **安全凭据治理**：
   - 主通道采用 **OAuth 2.0 Device Flow（RFC 8628）**（`auth login` + `auth wait --device-code`），凭据仅存于系统钥匙串（`go-keyring`）；
   - 兜底支持 **Scoped API Key**（`PINEPIX_API_KEY` 或 `pinepix auth set-key` 通过 stdin 读入），绝不写入工作区或日志。
-- **多宿主 Skill 分发**：内置 `skills/pinepix/` 开放标准 Skill，安装脚本自动探测并软链至 `~/.agents/skills/`、`~/.codex/skills/`、`~/.claude/skills/`、`~/.workbuddy/skills/`，支持 `--no-skills`。
+- **多宿主 Skill 分发**：内置 `skills/pinepix/`、`skills/pinepix-commerce/`、`skills/pinepix-drama/` 开放标准 Skill，安装脚本自动探测并软链至 `~/.agents/skills/`、`~/.codex/skills/`、`~/.claude/skills/`、`~/.workbuddy/skills/`、`~/.cursor/skills/`、`~/.config/opencode/skills/`、`~/.gemini/skills/`，支持 `--no-skills`。
 
 ## 快速开发
 
@@ -39,17 +39,20 @@ pinepix
 ├── auth      login | wait | status | set-key | list | use | rename | logout | account
 ├── credits   summary | ledger
 ├── model     list | skill
-├── media     stage
+├── media     stage | list | get | promote | delete
 ├── estimate
 ├── image     run | edit | outpaint | remove-bg
-├── video     run
-├── voice     list | dub | tts | replace-voices | replace
+├── video     run | erase | enhance | trim | reframe
+├── voice     list | dub | tts | preflight | condense | replace-voices | replace
 ├── job       list | get | watch | cancel | download
+├── ai-task   get | watch
 ├── task      list | billing
-├── remake    quote | run | list | status | stop | resume
-├── translate languages | quote | run | status | multi
+├── product   list | get | create | selling-points | build-facts | confirm-facts
+├── character list | get | create | voices
+├── remake    quote | run | list | status | stop | resume | assign-people | export-jianying
+├── translate languages | quote | run | status | download | multi (create | list | confirm | reopen | cancel | resume)
 ├── pdp       list | get | plan | generate
 ├── canvas    list | create | get | sync
-├── drama     init | list | get | source-register | push | diff | shots | compose | budget
+├── drama     init | create | list | get | source-register | diff | push | shots | generate | shot | budget | compose | export-jianying
 └── space     info | folders | assets
 ```
