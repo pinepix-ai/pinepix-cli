@@ -65,7 +65,7 @@ var registry = map[string]CommandSchema{
 		ExitCodes:   []int{0, 1, 2},
 		Params: []ParamSchema{
 			{Name: "no-browser", Type: "boolean", Default: false, Description: "Do not auto-open the system browser."},
-			{Name: "scopes", Type: "string[]", Default: []string{"account:read", "media:read", "media:write", "project:write"}, Description: "Requested minimal OAuth scopes."},
+			{Name: "scopes", Type: "string[]", Default: []string{"account:read", "media:read", "media:write", "project:read", "project:write"}, Description: "Requested minimal OAuth scopes."},
 			{Name: "device-label", Type: "string", Description: "Human-readable label shown on the Web approval page."},
 			{Name: "host", Type: "string", Description: "Override auto-detected agent host platform (e.g. claude-code, codex, workbuddy, cursor)."},
 		},

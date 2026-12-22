@@ -15,7 +15,7 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 )
 
-var defaultOAuthScopes = []string{"account:read", "media:read", "media:write", "project:write"}
+var defaultOAuthScopes = []string{"account:read", "media:read", "media:write", "project:read", "project:write"}
 
 func (a *App) newAuthCmd() *cobra.Command {
 	cmd := &cobra.Command{
