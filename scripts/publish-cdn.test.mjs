@@ -8,8 +8,17 @@ import {
   buildTc3Authorization,
   buildUploadPlan,
   publishCliRelease,
+  resolveCosHost,
   sha256Hex,
 } from './publish-cdn.mjs';
+
+const TEST_COS_HOST = 'example-statics-1250000000.cos.ap-hongkong.myqcloud.com';
+
+test('resolveCosHost requires explicit arg or TENCENT_COS_HOST env var', () => {
+  assert.equal(resolveCosHost(TEST_COS_HOST, {}), TEST_COS_HOST);
+  assert.equal(resolveCosHost('', { TENCENT_COS_HOST: TEST_COS_HOST }), TEST_COS_HOST);
+  assert.throws(() => resolveCosHost('', {}), /Missing Tencent COS host/);
+});
 
 test('buildCosAuthorization generates stable XML v5 signature', () => {
   const auth = buildCosAuthorization({
@@ -17,7 +26,7 @@ test('buildCosAuthorization generates stable XML v5 signature', () => {
     secretKey: 'SECRET_TEST',
     method: 'PUT',
     pathname: '/cli/install.sh',
-    host: 'statics-1526056949.cos.ap-hongkong.myqcloud.com',
+    host: TEST_COS_HOST,
     nowEpochSec: 1700000000,
     ttlSec: 600,
   });
@@ -112,6 +121,7 @@ test('publishCliRelease uploads immutable objects first, purges mutable URLs, an
       tag: 'v0.2.0',
       distDir: dist,
       scriptsDir: scripts,
+      cosHost: TEST_COS_HOST,
       creds: { secretId: 'id', secretKey: 'key', token: 'tok', source: 'test' },
       fetchImpl: mockFetch,
       log: () => {},

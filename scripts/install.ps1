@@ -121,7 +121,7 @@ try {
                 $targets = @(
                     (Join-Path $env:USERPROFILE ".agents\skills\$skillName")
                 )
-                foreach ($hostDir in @(".codex", ".claude", ".workbuddy", ".cursor", ".gemini")) {
+                foreach ($hostDir in @(".codex", ".claude", ".workbuddy", ".cursor", ".trae", ".codeium\windsurf", ".copilot", ".gemini")) {
                     $base = Join-Path $env:USERPROFILE $hostDir
                     if (Test-Path $base) {
                         $targets += (Join-Path $base "skills\$skillName")

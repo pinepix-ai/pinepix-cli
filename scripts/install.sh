@@ -277,7 +277,16 @@ if [ "$INSTALL_SKILLS" -eq 1 ] && [ -d "${WORK_DIR}/skills" ]; then
     link_skill "$skill_dst" "$HOME/.agents/skills" "$skill_name"
 
     # Link into detected or existing agent host skill directories
-    for host_dir in "$HOME/.codex" "$HOME/.claude" "$HOME/.workbuddy" "$HOME/.cursor" "$HOME/.config/opencode" "$HOME/.gemini"; do
+    for host_dir in \
+      "$HOME/.codex" \
+      "$HOME/.claude" \
+      "$HOME/.workbuddy" \
+      "$HOME/.cursor" \
+      "$HOME/.trae" \
+      "$HOME/.codeium/windsurf" \
+      "$HOME/.copilot" \
+      "$HOME/.config/opencode" \
+      "$HOME/.gemini"; do
       if [ -d "$host_dir" ]; then
         link_skill "$skill_dst" "${host_dir}/skills" "$skill_name"
       fi

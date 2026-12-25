@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   test-and-build:
-    runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
+    name: Linux lint, race tests & cross-build
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -50,11 +51,7 @@ jobs:
       - name: Check install.sh syntax and lint
         run: |
           bash -n scripts/install.sh
-          if command -v shellcheck >/dev/null 2>&1; then
-            shellcheck scripts/install.sh
-          else
-            echo "shellcheck not installed on runner; bash -n syntax check passed"
-          fi
+          shellcheck scripts/install.sh
 
       - uses: actions/setup-node@v4
         with:
@@ -63,3 +60,47 @@ jobs:
 
       - name: Test CDN publish script
         run: node --test scripts/publish-cdn.test.mjs
+
+  cross-os-smoke:
+    name: Native test & smoke (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run unit tests on ${{ matrix.os }}
+        run: go test -count=1 ./...
+
+      - name: Build and smoke-check CLI binary (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bash -n scripts/install.sh
+          CGO_ENABLED=0 go build -trimpath -o ./pinepix ./cmd/pinepix
+          ./pinepix version --output json
+
+      - name: Build, smoke-check CLI & parse install.ps1 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "scripts/install.ps1").Path,
+            [ref]$null,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -o ./pinepix.exe ./cmd/pinepix
+          ./pinepix.exe version --output json

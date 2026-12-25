@@ -6,10 +6,17 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-export const DEFAULT_COS_HOST = 'statics-1526056949.cos.ap-hongkong.myqcloud.com';
 export const DEFAULT_CDN_ORIGIN = 'https://statics.pinepixai.com';
 export const DEFAULT_OBJECT_PREFIX = 'cli';
 export const DEFAULT_REGION = 'ap-hongkong';
+
+export function resolveCosHost(cosHost, env = process.env) {
+  const host = String(cosHost || env.TENCENT_COS_HOST || '').trim();
+  if (!host) {
+    throw new Error('Missing Tencent COS host (pass --cos-host or set TENCENT_COS_HOST)');
+  }
+  return host;
+}
 
 export function sha256Hex(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -272,7 +279,7 @@ export function buildUploadPlan({ tag, distDir, scriptsDir, objectPrefix = DEFAU
 export async function putCosObject({
   fetchImpl = globalThis.fetch,
   creds,
-  cosHost = DEFAULT_COS_HOST,
+  cosHost,
   objectKey,
   body,
   contentType,
@@ -280,13 +287,14 @@ export async function putCosObject({
   sha256,
   nowEpochSec,
 }) {
+  const resolvedHost = resolveCosHost(cosHost);
   const pathname = objectKey.startsWith('/') ? objectKey : `/${objectKey}`;
   const auth = buildCosAuthorization({
     secretId: creds.secretId,
     secretKey: creds.secretKey,
     method: 'PUT',
     pathname,
-    host: cosHost,
+    host: resolvedHost,
     nowEpochSec,
   });
   const headers = {
@@ -300,7 +308,7 @@ export async function putCosObject({
     headers['x-cos-security-token'] = creds.token;
   }
 
-  const res = await fetchImpl(`https://${cosHost}${pathname}`, {
+  const res = await fetchImpl(`https://${resolvedHost}${pathname}`, {
     method: 'PUT',
     headers,
     body,
@@ -396,7 +404,7 @@ export async function publishCliRelease({
   tag,
   distDir = 'dist',
   scriptsDir = 'scripts',
-  cosHost = DEFAULT_COS_HOST,
+  cosHost,
   cdnOrigin = DEFAULT_CDN_ORIGIN,
   objectPrefix = DEFAULT_OBJECT_PREFIX,
   dryRun = false,
@@ -415,8 +423,9 @@ export async function publishCliRelease({
     return { uploaded: objects.length, purgedUrls: [] };
   }
 
+  const resolvedCosHost = resolveCosHost(cosHost);
   const resolvedCreds = creds || (await loadTencentCredentials({ fetchImpl }));
-  log(`Publishing ${objects.length} CLI release objects to ${cosHost} via ${resolvedCreds.source}...`);
+  log(`Publishing ${objects.length} CLI release objects to ${resolvedCosHost} via ${resolvedCreds.source}...`);
 
   // Upload immutable release objects first, then mutable entrypoints (install scripts & latest.txt).
   const ordered = [...objects.filter((o) => !o.mutable), ...objects.filter((o) => o.mutable)];
@@ -425,7 +434,7 @@ export async function publishCliRelease({
     await putCosObject({
       fetchImpl,
       creds: resolvedCreds,
-      cosHost,
+      cosHost: resolvedCosHost,
       objectKey: obj.key,
       body: obj.body,
       contentType: obj.contentType,
@@ -458,6 +467,7 @@ function parseArgs(argv) {
     tag: process.env.GITHUB_REF_NAME || '',
     distDir: 'dist',
     scriptsDir: 'scripts',
+    cosHost: process.env.TENCENT_COS_HOST || '',
     dryRun: false,
     skipPurge: false,
     skipVerify: false,
@@ -473,6 +483,9 @@ function parseArgs(argv) {
         break;
       case '--scripts':
         opts.scriptsDir = argv[++i];
+        break;
+      case '--cos-host':
+        opts.cosHost = argv[++i];
         break;
       case '--dry-run':
         opts.dryRun = true;
