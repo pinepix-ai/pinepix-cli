@@ -40,7 +40,7 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 ## E-Commerce Vertical Workflows (See Also `pinepix-commerce` Skill)
 
 - **Product & character libraries**: `pinepix product list|get|create|selling-points|build-facts|confirm-facts` and `pinepix character list|get|create|voices`.
-- **Managed viral-video remake**: `pinepix remake quote --source-asset <vidId> --product-id <prodId> --output json` -> `pinepix remake run --source-asset <vidId> --product-id <prodId> --language en --country US --credit-ceiling <n> --output json` -> `pinepix remake status <remakeId> --output json`. If paused on `PAUSE_PEOPLE_ASSIGNMENT`, resolve via `pinepix remake assign-people <remakeId> --bindings '[...]' --output json`. Export Jianying/CapCut draft via `pinepix remake export-jianying <remakeId> --output json`.
+- **Managed viral-video remake**: `pinepix remake quote --source-asset <vidId> --product-id <prodId> --output json`, then the user starts it in the Pine Pix web app (starting, resuming, and assigning people are not available to the CLI). Track with `pinepix remake list|status --output json` and export a Jianying/CapCut draft via `pinepix remake export-jianying <remakeId> --output json`.
 - **Fast / multi-speaker video translation**: `pinepix translate quote --video <vidId> --burn-subtitle --output json` -> `pinepix translate run --video <vidId> --target-lang en --burn-subtitle --no-wait --output json` (or `pinepix translate multi create|confirm|reopen|cancel|resume`). Download subtitles/audio tracks via `pinepix translate download <id> [--multi] --type subtitle|audio --out <path> --output json`.
 - **E-commerce PDP planning**: `pinepix pdp plan --product-id <prodId> --output json` (or `--product-name` + `--product-image`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json`. If `--no-wait` or exit `20` returns an `AsyncAiTask` ID, resume with `pinepix ai-task watch <taskId> --output json`.
 - **Multi-step billing attribution**: pass `--task remake:2026-12-21/u-1` (or `PINEPIX_TASK`) on each mutating command, then `pinepix task billing remake:2026-12-21/u-1 --output json`.
@@ -61,5 +61,5 @@ pinepix drama create --title "星海回响" --kind STORY --source-type SCRIPT --
 pinepix drama generate bible <projectId> --no-wait --output json
 pinepix drama diff <projectId> --dir ./my-drama --pull --output json
 pinepix drama push <projectId> --dir ./my-drama --dry-run --output json
-pinepix drama budget quote <projectId> --phase PILOT --episodes 1 --output json
+pinepix drama shot image <projectId> --episode 1 --subject S01 --prompt "..." --credit-ceiling <n> --no-wait --output json
 ```

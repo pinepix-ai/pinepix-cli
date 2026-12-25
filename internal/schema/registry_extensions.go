@@ -253,21 +253,6 @@ var extensionRegistry = map[string]CommandSchema{
 		},
 		Example: "pinepix media delete 123456 --yes --output json",
 	},
-	"remake assign-people": {
-		Command:     "remake assign-people",
-		Summary:     "Resolve PAUSE_PEOPLE_ASSIGNMENT by binding replacement characters to detected source people.",
-		Endpoint:    "POST /v1/remakes/managed/{id}/assign-people",
-		Mutates:     true,
-		Billable:    true,
-		SupportsDry: true,
-		ExitCodes:   []int{0, 1, 2, 10, 11, 13},
-		Params: []ParamSchema{
-			{Name: "remakeId", Type: "string", Required: true, Description: "Managed remake project ID."},
-			{Name: "bindings", Type: "json", Description: "JSON array of CharacterBinding: [{characterId, sourcePersonId?, version?}]; pass [] to drop replacements."},
-			{Name: "bindings-file", Type: "string", Description: "Path to JSON file containing CharacterBinding array."},
-		},
-		Example: "pinepix remake assign-people 123456 --bindings '[{\"characterId\":101,\"sourcePersonId\":\"P1\"}]' --output json",
-	},
 	"remake export-jianying": {
 		Command:     "remake export-jianying",
 		Summary:     "Export a managed remake timeline as a Jianying Pro / CapCut draft archive.",

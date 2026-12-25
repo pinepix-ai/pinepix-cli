@@ -218,7 +218,7 @@ func TestWorkflowCanvasDramaValidation(t *testing.T) {
 	}{
 		{name: "remake quote missing inputs", args: []string{"remake", "quote"}},
 		{name: "remake quote invalid settings", args: []string{"remake", "quote", "--duration", "5", "--settings", "{"}},
-		{name: "remake run missing source", args: []string{"remake", "run", "--language", "en"}},
+		{name: "removed remake resume", args: []string{"remake", "resume", "rmk-1", "--credit-ceiling", "120"}},
 		{name: "translate quote missing video", args: []string{"translate", "quote"}},
 		{name: "translate run missing lang", args: []string{"translate", "run", "--video", "v1"}},
 		{name: "translate multi missing flags", args: []string{"translate", "multi", "create", "--video", "v1"}},
@@ -230,7 +230,7 @@ func TestWorkflowCanvasDramaValidation(t *testing.T) {
 		{name: "drama source missing text", args: []string{"drama", "source-register"}},
 		{name: "drama compose missing clips", args: []string{"drama", "compose", "dr-1", "--episode", "1"}},
 		{name: "drama compose episode zero", args: []string{"drama", "compose", "dr-1", "--episode", "0", "--clips", "[]"}},
-		{name: "drama budget quote missing phase", args: []string{"drama", "budget", "quote", "dr-1"}},
+		{name: "removed drama budget confirm", args: []string{"drama", "budget", "confirm", "dr-1", "b-1", "--credit-ceiling", "300"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

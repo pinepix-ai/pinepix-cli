@@ -1,10 +1,10 @@
 ---
 name: pinepix-commerce
 description: >-
-  Run Pine Pix e-commerce and social growth media pipelines via CLI: viral-video
-  managed remakes, fast and multi-speaker video translation with lip-sync, and
+  Run Pine Pix e-commerce and social growth media pipelines via CLI: quoting,
+  tracking, and exporting viral-video remakes, fast and multi-speaker video translation with lip-sync, and
   structured product detail page (PDP) visual planning and batch generation.
-  Use when the user asks to remake a viral product video, localize videos into
+  Use when the user asks about a viral-video remake, to localize videos into
   other languages, or generate an e-commerce PDP image set.
 ---
 
@@ -14,7 +14,7 @@ Use this skill together with the core `pinepix` CLI (`--output json` on every ca
 
 ## 0. Product & Character Libraries (`pinepix product` / `pinepix character`)
 
-Before launching remakes or PDP plans, look up or create reusable product and character IDs:
+Before quoting remakes or launching PDP plans, look up or create reusable product and character IDs:
 ```bash
 pinepix product list --keyword "serum" --output json
 pinepix product create --name "Vitamin C Glow Serum" --image <img1> --image <img2> \
@@ -30,28 +30,18 @@ pinepix character create --name "Luna" --main-asset <portraitAssetId> --output j
 
 ## 1. Viral-Video Managed Remake (`pinepix remake`)
 
-1. Stage the reference video (or pass Douyin / TikTok share text, URL, or video ID via `--douyin`):
+Managed remakes spend credits over many background steps, which a per-command credit ceiling cannot cap. The CLI therefore cannot start, resume, or assign people to a remake; the user does that on the Video Remake page of the Pine Pix web app. The CLI covers the steps around it:
+
+1. Quote credits from a staged reference video:
    ```bash
    pinepix media stage ./ref.mp4 --output json
-   ```
-2. Quote credits first:
-   ```bash
    pinepix remake quote --source-asset <assetId> --product-id <productId> --output json
    ```
-3. Launch the cloud-managed remake project:
-   ```bash
-   pinepix remake run --source-asset <assetId> --product-id <productId> --language en --country US --credit-ceiling <n> --output json
-   ```
-4. Track, resolve multi-person pauses, control, or export Jianying/CapCut draft:
-   - `pinepix remake status <remakeId> --output json`
-   - If status enters `WAITING_CONTINUE` with `pauseReason: PEOPLE_ASSIGNMENT` (when ≥2 people are detected and character replacements need binding), resolve with:
-     ```bash
-     pinepix remake assign-people <remakeId> \
-       --bindings '[{"characterId":101,"sourcePersonId":"P1"}]' \
-       --credit-ceiling <n> --output json
-     ```
-     (Pass `--bindings '[]'` to drop character replacements and continue; `remake resume` will be rejected with 409 until assigned.)
-   - `pinepix remake stop <remakeId> --output json` / `pinepix remake resume <remakeId> --output json`
+2. Give the user the quote and ask them to start the remake in the web app.
+3. Find and track the project, then export it:
+   - `pinepix remake list --output json` / `pinepix remake status <remakeId> --output json`
+   - If status is `WAITING_CONTINUE`, report `pauseReason` and ask the user to continue in the web app.
+   - `pinepix remake stop <remakeId> --output json`
    - `pinepix remake export-jianying <remakeId> --target capcut --output json`
 
 ## 2. Video Translation & Multi-Speaker Dubbing (`pinepix translate`)

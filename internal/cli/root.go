@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -83,6 +84,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.newDramaCmd(),
 		a.newSpaceCmd(),
 	)
+	rejectUnknownSubcommands(root)
 
 	// Wrap flag parsing errors as semantic exit code 2.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
@@ -127,6 +129,22 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 		DryRun:  a.flags.DryRun,
 	})
 	return exitcode.CodeOf(err)
+}
+
+// rejectUnknownSubcommands makes command groups fail on unknown subcommands.
+// Cobra otherwise prints the group help and exits 0, which callers read as success.
+func rejectUnknownSubcommands(parent *cobra.Command) {
+	for _, cmd := range parent.Commands() {
+		if cmd.HasSubCommands() && !cmd.Runnable() {
+			cmd.RunE = func(cmd *cobra.Command, args []string) error {
+				if len(args) > 0 {
+					return exitcode.InvalidArg(fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()))
+				}
+				return cmd.Help()
+			}
+		}
+		rejectUnknownSubcommands(cmd)
+	}
 }
 
 func isCobraUsageError(err error) bool {

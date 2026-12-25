@@ -5,7 +5,7 @@
     "url": "https://www.pinepixai.com"
   },
   "metadata": {
-    "description": "Official PinePix Agent-First CLI and open skills for AI image/video generation, viral-video remakes, multi-speaker translation, e-commerce PDP planning, and drama workspaces.",
+    "description": "Official PinePix Agent-First CLI and open skills for AI image/video generation, viral-video remake tracking, multi-speaker translation, e-commerce PDP planning, and drama workspaces.",
     "version": "0.2.0"
   },
   "plugins": [
@@ -18,13 +18,13 @@
     {
       "name": "pinepix-commerce",
       "source": "./skills/pinepix-commerce",
-      "description": "PinePix e-commerce and social growth pipelines: managed viral-video remakes, video translation with lip-sync, and PDP visual planning.",
+      "description": "PinePix e-commerce and social growth pipelines: viral-video remake quotes and tracking, video translation with lip-sync, and PDP visual planning.",
       "version": "0.2.0"
     },
     {
       "name": "pinepix-drama",
       "source": "./skills/pinepix-drama",
-      "description": "PinePix multi-episode drama workspace sync: local Markdown/JSON diff & push, phase budget control, and episode composition.",
+      "description": "PinePix multi-episode drama workspace sync: local Markdown/JSON diff & push, per-step shot production, and episode composition.",
       "version": "0.2.0"
     }
   ]
