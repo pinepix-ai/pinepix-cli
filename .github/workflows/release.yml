@@ -53,6 +53,30 @@ jobs:
             docs/install-guide.en.md \
             --clobber
 
+  # Reported separately and not required by the release, so a runner shortage cannot block publishing.
+  macos-smoke:
+    name: Native test & smoke (macos-latest)
+    if: ${{ github.event_name == 'push' }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run unit tests
+        run: go test -count=1 ./...
+
+      - name: Build and smoke-check CLI binary
+        run: |
+          bash -n scripts/install.sh
+          CGO_ENABLED=0 go build -trimpath -o ./pinepix ./cmd/pinepix
+          ./pinepix version --output json
+
   publish-cdn:
     needs: release
     if: ${{ !cancelled() && (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && vars.CLI_STATICS_TENCENT_ROLE_ARN != '' && vars.CLI_STATICS_COS_HOST != '' }}

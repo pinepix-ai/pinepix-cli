@@ -61,13 +61,10 @@ jobs:
       - name: Test CDN publish script
         run: node --test scripts/publish-cdn.test.mjs
 
-  cross-os-smoke:
-    name: Native test & smoke (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # macOS runs in release.yml only: hosted macOS runners often queue until the job is cancelled.
+  windows-smoke:
+    name: Native test & smoke (windows-latest)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -76,19 +73,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run unit tests on ${{ matrix.os }}
+      - name: Run unit tests
         run: go test -count=1 ./...
 
-      - name: Build and smoke-check CLI binary (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          bash -n scripts/install.sh
-          CGO_ENABLED=0 go build -trimpath -o ./pinepix ./cmd/pinepix
-          ./pinepix version --output json
-
-      - name: Build, smoke-check CLI & parse install.ps1 (Windows)
-        if: runner.os == 'Windows'
+      - name: Build, smoke-check CLI & parse install.ps1
         shell: pwsh
         run: |
           $errors = $null
