@@ -1,6 +1,18 @@
 # pinepix-cli
 
-Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（设计方案见 `pinepix-ai/pinepix-server#460`）。
+Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库。
+
+## 通过 AI Agent 一行安装
+
+将下方提示词发给任意 AI Agent（Claude Code、Codex、Cursor、Trae、GitHub Copilot、Windsurf、WorkBuddy 等），即可自动完成安装、Skills 链接与设备授权：
+
+```text
+帮我安装 Pine Pix CLI: https://www.pinepixai.com/cli/install-guide.md
+```
+
+（English prompt: `Help me install Pine Pix CLI: https://www.pinepixai.com/cli/install-guide.en.md`）
+
+也可以访问 Web 引导页：[https://www.pinepixai.com/cli](https://www.pinepixai.com/cli)，或查阅本地指南 [docs/install-guide.md](docs/install-guide.md)。
 
 ## 定位与核心特性
 
@@ -20,7 +32,7 @@ Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库（�
 - **安全凭据治理**：
   - 主通道采用 **OAuth 2.0 Device Flow（RFC 8628）**（`auth login` + `auth wait --device-code`），凭据仅存于系统钥匙串（`go-keyring`）；
   - 兜底支持 **Scoped API Key**（`PINEPIX_API_KEY` 或 `pinepix auth set-key` 通过 stdin 读入），绝不写入工作区或日志。
-- **多宿主 Skill 分发**：内置 `skills/pinepix/`、`skills/pinepix-commerce/`、`skills/pinepix-drama/` 开放标准 Skill，安装脚本自动探测并软链至 `~/.agents/skills/`、`~/.codex/skills/`、`~/.claude/skills/`、`~/.workbuddy/skills/`、`~/.cursor/skills/`、`~/.config/opencode/skills/`、`~/.gemini/skills/`，支持 `--no-skills`。
+- **多宿主 Skill 分发**：内置 `skills/pinepix/`、`skills/pinepix-commerce/`、`skills/pinepix-drama/` 开放标准 Skill，安装脚本自动探测并软链至 `~/.agents/skills/` 以及已安装的宿主目录（Claude Code、Codex、Cursor、Trae、Windsurf、GitHub Copilot、WorkBuddy、OpenCode、Gemini CLI 等），支持 `--no-skills`。
 
 ## 快速开发
 
@@ -56,3 +68,7 @@ pinepix
 ├── drama     init | create | list | get | source-register | diff | push | shots | generate | shot | budget | compose | export-jianying
 └── space     info | folders | assets
 ```
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

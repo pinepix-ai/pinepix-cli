@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Re-publish an existing GitHub Release tag (e.g. v0.2.0) to statics.pinepixai.com/cli"
+        description: "Re-publish an existing GitHub Release tag (e.g. v0.3.0) to statics.pinepixai.com/cli"
         required: true
         type: string
 
@@ -17,7 +17,7 @@ permissions:
 jobs:
   release:
     if: ${{ github.event_name == 'push' }}
-    runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,13 +49,15 @@ jobs:
             dist/pinepix-skills.tar.gz \
             scripts/install.sh \
             scripts/install.ps1 \
+            docs/install-guide.md \
+            docs/install-guide.en.md \
             --clobber
 
   publish-cdn:
     needs: release
-    if: ${{ !cancelled() && (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && vars.CLI_STATICS_TENCENT_ROLE_ARN != '' }}
+    if: ${{ !cancelled() && (needs.release.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && vars.CLI_STATICS_TENCENT_ROLE_ARN != '' && vars.CLI_STATICS_COS_HOST != '' }}
     environment: release
-    runs-on: ${{ fromJSON(vars.USE_HOSTED_RUNNER == 'true' && '"ubuntu-latest"' || '["self-hosted", "linux", "x64", "pinepix"]') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
@@ -84,6 +86,7 @@ jobs:
       - name: Publish release archives and installers to statics.pinepixai.com/cli
         env:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          TENCENT_COS_HOST: ${{ vars.CLI_STATICS_COS_HOST }}
           TENCENT_STATICS_ROLE_ARN: ${{ vars.CLI_STATICS_TENCENT_ROLE_ARN }}
           TENCENT_OIDC_PROVIDER: ${{ vars.TENCENT_OIDC_PROVIDER || 'github-actions' }}
         run: node scripts/publish-cdn.mjs --tag "${RELEASE_TAG}" --dist dist --scripts scripts
