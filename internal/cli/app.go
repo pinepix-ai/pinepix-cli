@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/config"
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 	"github.com/pinepix-ai/pinepix-cli/internal/output"
+	"github.com/pinepix-ai/pinepix-cli/internal/update"
+	"github.com/pinepix-ai/pinepix-cli/internal/version"
 )
 
 type GlobalFlags struct {
@@ -43,8 +46,10 @@ type App struct {
 	Browser     auth.BrowserOpener
 	HTTPClient  *http.Client
 	Getenv      func(string) string
+	Updates     *update.Checker // nil disables the new-version check
 
-	flags GlobalFlags
+	flags        GlobalFlags
+	updateResult func() update.Result
 }
 
 func NewDefaultApp() (*App, error) {
@@ -60,6 +65,15 @@ func NewDefaultApp() (*App, error) {
 		}
 		credStore = fs
 	}
+	var updates *update.Checker
+	if os.Getenv(update.EnvDisable) == "" && os.Getenv("CI") == "" {
+		updates = &update.Checker{
+			Current:   version.Version,
+			URL:       update.LatestURL,
+			StatePath: filepath.Join(filepath.Dir(cfgStore.Path), "update-check.json"),
+			Now:       time.Now,
+		}
+	}
 	return &App{
 		In:          os.Stdin,
 		Out:         os.Stdout,
@@ -70,6 +84,7 @@ func NewDefaultApp() (*App, error) {
 		Sleeper:     auth.RealSleeper{},
 		Browser:     auth.OSBrowserOpener{},
 		Getenv:      os.Getenv,
+		Updates:     updates,
 	}, nil
 }
 

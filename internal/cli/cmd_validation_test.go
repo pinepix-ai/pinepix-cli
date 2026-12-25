@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/auth"
 	"github.com/pinepix-ai/pinepix-cli/internal/config"
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
+	"github.com/pinepix-ai/pinepix-cli/internal/update"
 )
 
 func TestGlobalFlagAndUsageExitCodes(t *testing.T) {
@@ -326,5 +329,37 @@ func TestNormalizeHelpers(t *testing.T) {
 	fallback, err := parseJSONMapOrDefault("  ", map[string]any{"fallback": true})
 	if err != nil || fallback["fallback"] != true {
 		t.Fatalf("empty JSON flag must use default, got %+v %v", fallback, err)
+	}
+}
+
+func TestUpgradeNoticeStaysOffStdout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest.txt" {
+			_, _ = w.Write([]byte("v0.4.0\n"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{"recommendedCliVersion": "0.1.0"}})
+	}))
+	defer srv.Close()
+
+	app, out, errOut, _, clk := newTestApp(t, srv.URL)
+	app.Updates = &update.Checker{
+		Current:   "0.3.1",
+		URL:       srv.URL + "/latest.txt",
+		StatePath: filepath.Join(t.TempDir(), "update-check.json"),
+		Now:       clk.Now,
+	}
+	for i, wantNotices := range []int{1, 1} { // the second run uses the cached result
+		out.Reset()
+		if code := app.Execute(context.Background(), []string{"briefing"}); code != exitcode.OK {
+			t.Fatalf("run %d: exit %d stdout=%s", i, code, out.String())
+		}
+		data := decodeEnvelope(t, out).Data.(map[string]any)
+		if hint, _ := data["upgradeHint"].(string); data["recommendedCliVersion"] != "0.4.0" || !strings.Contains(hint, "0.4.0") {
+			t.Fatalf("run %d: briefing must report the new release, got %+v", i, data)
+		}
+		if got := strings.Count(errOut.String(), "is available"); got != wantNotices {
+			t.Fatalf("run %d: expected %d stderr notices, got %d: %q", i, wantNotices, got, errOut.String())
+		}
 	}
 }

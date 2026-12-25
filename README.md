@@ -32,6 +32,7 @@ Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库。
 - **安全凭据治理**：
   - 主通道采用 **OAuth 2.0 Device Flow（RFC 8628）**（`auth login` + `auth wait --device-code`），凭据仅存于系统钥匙串（`go-keyring`）；
   - 兜底支持 **Scoped API Key**（`PINEPIX_API_KEY` 或 `pinepix auth set-key` 通过 stdin 读入），绝不写入工作区或日志。
+- **新版本提示**：每 24 小时最多检查一次最新版本，有新版时在 `stderr` 提示升级命令，并写入 `briefing` 的 `upgradeHint`；不会自动升级。设置 `PINEPIX_NO_UPDATE_CHECK=1` 可关闭，CI 环境（`CI` 变量非空）默认不检查。
 - **多宿主 Skill 分发**：内置 `skills/pinepix/`、`skills/pinepix-commerce/`、`skills/pinepix-drama/` 开放标准 Skill，安装脚本自动探测并软链至 `~/.agents/skills/` 以及已安装的宿主目录（Claude Code、Codex、Cursor、Trae、Windsurf、GitHub Copilot、WorkBuddy、OpenCode、Gemini CLI 等），支持 `--no-skills`。
 
 ## 快速开发
