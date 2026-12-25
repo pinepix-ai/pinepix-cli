@@ -1,10 +1,10 @@
 ---
 name: pinepix
 description: >-
-  Generate images, videos, speech, viral-video remakes, video translations, and
-  e-commerce PDP visuals via the Pine Pix CLI. Use when the user asks to create,
-  edit, translate, remake, or batch-render media with Pine Pix, inspect Pine Pix
-  credits/models/jobs, or stage local files for Pine Pix generation.
+  Generate images, videos, speech, video translations, and e-commerce PDP
+  visuals, and quote or track viral-video remakes via the Pine Pix CLI. Use when the user asks to create,
+  edit, translate, or batch-render media with Pine Pix, inspect Pine Pix
+  credits/models/jobs/remakes, or stage local files for Pine Pix generation.
 ---
 
 # Pine Pix CLI Skill
@@ -20,7 +20,7 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 5. **Submit with ceiling, idempotency, and task attribution**:
    - Pass `--credit-ceiling <n>` when the user already approved a budget, or let the server enforce its threshold.
    - Specify `--resolution` on `image run` (default `1K`) or `video run` when quality matters.
-   - Use `--no-wait` for long video/remake/translate/drama jobs and follow up with `pinepix job watch <jobId> --output json` (or `pinepix ai-task watch <taskId> --output json` for async AI tasks like `pdp plan`/`pdp generate`/`product selling-points`).
+   - Use `--no-wait` for long video/translate/drama jobs and follow up with `pinepix job watch <jobId> --output json` (or `pinepix ai-task watch <taskId> --output json` for async AI tasks like `pdp plan`/`pdp generate`/`product selling-points`).
    - For multi-step work, pass global `--task <key>` (or export `PINEPIX_TASK`) so related jobs share `X-Pinepix-Task`. Reconcile with `pinepix task list --output json` and `pinepix task billing <taskKey> --output json`.
 6. **Verify local delivery**: download finished outputs via `pinepix job download <jobId> --out <path> [--asset-id <id>] --output json` (or `--all --out-dir <dir>` for multi-image jobs like `--count 4`) and confirm `bytesWritten > 0` before reporting completion.
 

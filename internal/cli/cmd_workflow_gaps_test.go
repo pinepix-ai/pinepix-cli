@@ -72,9 +72,6 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/characters/voices":
 			okResp("tr-char-voices", []map[string]any{{"id": "v-1", "lang": r.URL.Query().Get("lang")}})
 
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/remakes/managed/rmk-9/assign-people":
-			decodeBody("remake_assign")
-			okResp("tr-rmk-assign", map[string]any{"id": "rmk-9", "status": "ANALYZED"})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/remakes/managed/rmk-9/jianying-draft":
 			decodeBody("remake_jy")
 			okResp("tr-rmk-jy", map[string]any{"archiveUrl": "https://cdn.example/rmk-9.zip"})
@@ -210,11 +207,7 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 	runOK("character", "create", "--name", "Nova", "--main-asset", "301")
 	runOK("character", "voices", "--lang", "en")
 
-	// 3. remake assign-people & export-jianying
-	runOK("remake", "assign-people", "rmk-9", "--bindings", `[{"characterId":101,"sourcePersonId":"P1"}]`, "--credit-ceiling", "90")
-	if recordedHeaders["remake_assign"].Get("X-Credit-Ceiling") != "90" {
-		t.Fatalf("expected X-Credit-Ceiling=90 on assign-people, got %q", recordedHeaders["remake_assign"].Get("X-Credit-Ceiling"))
-	}
+	// 3. remake export-jianying
 	runOK("remake", "export-jianying", "rmk-9", "--target", "capcut")
 
 	// 4. translate download (single subtitle + multi audio via cdnUrl fallback) & multi lifecycle

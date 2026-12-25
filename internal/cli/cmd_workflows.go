@@ -23,7 +23,7 @@ import (
 func (a *App) newRemakeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remake",
-		Short: "Pine Pix viral-video managed remake workflows (/v1/remakes/managed)",
+		Short: "Quote, track, stop, and export managed remakes started in the Pine Pix web app",
 	}
 
 	var (
@@ -85,74 +85,6 @@ func (a *App) newRemakeCmd() *cobra.Command {
 	quoteCmd.Flags().StringVar(&quoteProductID, "product-id", "", "Optional product library ID")
 	quoteCmd.Flags().BoolVar(&quoteNoDialogue, "no-dialogue", false, "Indicate video has no spoken dialogue")
 	quoteCmd.Flags().StringVar(&quoteSettingsRaw, "settings", "{}", "Remake Settings JSON object")
-
-	var (
-		sourceAsset   string
-		douyinText    string
-		title         string
-		productID     string
-		targetCountry string
-		language      string
-		settingsRaw   string
-		optionsRaw    string
-		extraJSON     string
-	)
-	runCmd := &cobra.Command{
-		Use:   "run",
-		Short: "Create a cloud-managed viral-video remake project via POST /v1/remakes/managed",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(sourceAsset) == "" && strings.TrimSpace(douyinText) == "" {
-				return exitcode.InvalidArg("either --source-asset or --douyin is required")
-			}
-			if strings.TrimSpace(language) == "" {
-				return exitcode.InvalidArg("--language is required (e.g. en, zh, es, ja)")
-			}
-			settings, err := parseJSONMapOrDefault(settingsRaw, map[string]any{})
-			if err != nil {
-				return err
-			}
-			payload := map[string]any{
-				"language": strings.TrimSpace(language),
-				"settings": settings,
-			}
-			if strings.TrimSpace(sourceAsset) != "" {
-				payload["sourceAssetId"] = strings.TrimSpace(sourceAsset)
-			}
-			if strings.TrimSpace(douyinText) != "" {
-				payload["douyinText"] = strings.TrimSpace(douyinText)
-			}
-			if strings.TrimSpace(title) != "" {
-				payload["title"] = strings.TrimSpace(title)
-			}
-			if strings.TrimSpace(productID) != "" {
-				payload["productId"] = strings.TrimSpace(productID)
-			}
-			if strings.TrimSpace(targetCountry) != "" {
-				payload["targetCountry"] = strings.TrimSpace(targetCountry)
-			}
-			if strings.TrimSpace(optionsRaw) != "" {
-				opts, err := parseJSONMapOrDefault(optionsRaw, nil)
-				if err != nil {
-					return err
-				}
-				payload["options"] = opts
-			}
-			if err := mergeExtraJSON(payload, extraJSON); err != nil {
-				return err
-			}
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost, "/v1/remakes/managed", payload, true)
-		},
-	}
-	runCmd.Flags().StringVar(&sourceAsset, "source-asset", "", "Staged reference video asset ID (maps to sourceAssetId)")
-	runCmd.Flags().StringVar(&douyinText, "douyin", "", "Douyin / TikTok share text, URL, or video ID (maps to douyinText)")
-	runCmd.Flags().StringVar(&title, "title", "", "Optional remake project title")
-	runCmd.Flags().StringVar(&productID, "product-id", "", "Optional product library ID to promote")
-	runCmd.Flags().StringVar(&targetCountry, "country", "", "Optional target market country code (e.g. US, JP)")
-	runCmd.Flags().StringVar(&language, "language", "en", "Target remake language code (e.g. en, zh, es)")
-	runCmd.Flags().StringVar(&settingsRaw, "settings", "{}", "Remake Settings JSON object")
-	runCmd.Flags().StringVar(&optionsRaw, "options", "", "Optional ManagedOptions JSON object")
-	runCmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields merged into CreateManagedRemakeRequest")
 
 	var (
 		listLimit  int
@@ -218,50 +150,6 @@ func (a *App) newRemakeCmd() *cobra.Command {
 		},
 	}
 
-	resumeCmd := &cobra.Command{
-		Use:   "resume <remakeId>",
-		Short: "Resume a paused or stopped managed remake project",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
-				"/v1/remakes/managed/"+url.PathEscape(args[0])+"/resume", nil, true)
-		},
-	}
-
-	var (
-		assignBindingsRaw  string
-		assignBindingsFile string
-	)
-	assignPeopleCmd := &cobra.Command{
-		Use:   "assign-people <remakeId>",
-		Short: "Resolve PAUSE_PEOPLE_ASSIGNMENT by binding characters to detected source people (POST /v1/remakes/managed/{id}/assign-people)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			raw := strings.TrimSpace(assignBindingsRaw)
-			if strings.TrimSpace(assignBindingsFile) != "" {
-				b, err := os.ReadFile(strings.TrimSpace(assignBindingsFile))
-				if err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_READ_ERROR", "failed reading --bindings-file", err)
-				}
-				raw = strings.TrimSpace(string(b))
-			}
-			if raw == "" {
-				return exitcode.InvalidArg("--bindings or --bindings-file is required (JSON array of {characterId, sourcePersonId?, version?}; pass [] to drop character replacements)")
-			}
-			var bindings []any
-			if err := json.Unmarshal([]byte(raw), &bindings); err != nil {
-				return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "--bindings must be a valid JSON array", err)
-			}
-			payload := map[string]any{
-				"characterBindings": bindings,
-			}
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
-				"/v1/remakes/managed/"+url.PathEscape(args[0])+"/assign-people", payload, true)
-		},
-	}
-	assignPeopleCmd.Flags().StringVar(&assignBindingsRaw, "bindings", "", "JSON array of CharacterBinding objects: [{characterId, sourcePersonId?, version?}] (use [] to drop replacements)")
-	assignPeopleCmd.Flags().StringVar(&assignBindingsFile, "bindings-file", "", "Path to JSON file containing CharacterBinding array")
-
 	var (
 		jyTitle  string
 		jyTarget string
@@ -285,7 +173,7 @@ func (a *App) newRemakeCmd() *cobra.Command {
 	exportJianyingCmd.Flags().StringVar(&jyTitle, "title", "", "Optional Jianying draft title")
 	exportJianyingCmd.Flags().StringVar(&jyTarget, "target", "", "Optional target client (e.g. jianying, capcut)")
 
-	cmd.AddCommand(quoteCmd, runCmd, listCmd, statusCmd, stopCmd, resumeCmd, assignPeopleCmd, exportJianyingCmd)
+	cmd.AddCommand(quoteCmd, listCmd, statusCmd, stopCmd, exportJianyingCmd)
 	return cmd
 }
 

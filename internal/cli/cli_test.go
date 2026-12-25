@@ -733,11 +733,6 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["remake_quote"] = body
 			okResp("tr-rmk-q", map[string]any{"estimatedCredits": 120})
-		case "/v1/remakes/managed":
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			recorded["remake_run"] = body
-			okResp("tr-rmk-r", map[string]any{"id": "rmk-1", "status": "RUNNING"})
 		case "/v1/videos/translate":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -852,19 +847,11 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 		t.Fatalf("expected 2 downloaded files, got %d err=%v", len(entries), err)
 	}
 
-	// 3. remake quote + run, translate run, pdp plan + generate, space info
+	// 3. remake quote, translate run, pdp plan + generate, space info
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{"remake", "quote", "--source-asset", "901"}); code != exitcode.OK {
 		t.Fatalf("remake quote failed: %d %s", code, out.String())
 	}
-	out.Reset()
-	if code := app.Execute(context.Background(), []string{"remake", "run", "--source-asset", "901", "--language", "en"}); code != exitcode.OK {
-		t.Fatalf("remake run failed: %d %s", code, out.String())
-	}
-	if recorded["remake_run"]["sourceAssetId"] != "901" {
-		t.Fatalf("unexpected remake payload: %+v", recorded["remake_run"])
-	}
-
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{"translate", "run", "--video", "901", "--target-lang", "es", "--no-wait"}); code != exitcode.OK {
 		t.Fatalf("translate run failed: %d %s", code, out.String())

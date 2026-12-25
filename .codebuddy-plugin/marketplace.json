@@ -3,7 +3,7 @@
   "vendor": "PinePix",
   "homepage": "https://www.pinepixai.com/cli",
   "version": "0.2.0",
-  "description": "Official PinePix CLI and WorkBuddy/CodeBuddy skills for AI media generation, viral remakes, video translation, e-commerce PDP, and drama production.",
+  "description": "Official PinePix CLI and WorkBuddy/CodeBuddy skills for AI media generation, viral remake tracking, video translation, e-commerce PDP, and drama production.",
   "skills": [
     {
       "name": "pinepix",
@@ -15,7 +15,7 @@
       "name": "pinepix-commerce",
       "path": "skills/pinepix-commerce",
       "entry": "SKILL.md",
-      "description": "E-commerce and social growth workflows: managed remakes, video translation, and PDP planning."
+      "description": "E-commerce and social growth workflows: remake quotes and tracking, video translation, and PDP planning."
     },
     {
       "name": "pinepix-drama",

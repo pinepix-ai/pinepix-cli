@@ -218,7 +218,7 @@ func TestWorkflowCanvasDramaValidation(t *testing.T) {
 	}{
 		{name: "remake quote missing inputs", args: []string{"remake", "quote"}},
 		{name: "remake quote invalid settings", args: []string{"remake", "quote", "--duration", "5", "--settings", "{"}},
-		{name: "remake run missing source", args: []string{"remake", "run", "--language", "en"}},
+		{name: "removed remake resume", args: []string{"remake", "resume", "rmk-1", "--credit-ceiling", "120"}},
 		{name: "translate quote missing video", args: []string{"translate", "quote"}},
 		{name: "translate run missing lang", args: []string{"translate", "run", "--video", "v1"}},
 		{name: "translate multi missing flags", args: []string{"translate", "multi", "create", "--video", "v1"}},
