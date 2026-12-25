@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 	"github.com/pinepix-ai/pinepix-cli/internal/output"
+	"github.com/pinepix-ai/pinepix-cli/internal/update"
 	"github.com/pinepix-ai/pinepix-cli/internal/version"
 )
 
@@ -98,6 +100,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 func (a *App) Execute(ctx context.Context, args []string) int {
 	root := a.NewRootCmd()
 	root.SetArgs(args)
+	defer a.startUpdateCheck(ctx, args)()
 
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
@@ -129,6 +132,28 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 		DryRun:  a.flags.DryRun,
 	})
 	return exitcode.CodeOf(err)
+}
+
+// startUpdateCheck looks for a newer release while the command runs. The returned
+// function prints the notice on stderr, at most once per check interval.
+func (a *App) startUpdateCheck(ctx context.Context, args []string) func() {
+	a.updateResult = func() update.Result { return update.Result{} }
+	// Shell completion runs on every Tab press and must stay silent.
+	if a.Updates == nil || (len(args) > 0 && (args[0] == "completion" || strings.HasPrefix(args[0], "__complete"))) {
+		return func() {}
+	}
+	ch := make(chan update.Result, 1)
+	go func() { ch <- a.Updates.Check(ctx) }()
+	a.updateResult = sync.OnceValue(func() update.Result { return <-ch })
+	return func() {
+		if r := a.updateResult(); r.Fresh {
+			_, _ = fmt.Fprintln(a.ErrOut, upgradeHint(a.Updates.Current, r.Latest))
+		}
+	}
+}
+
+func upgradeHint(current, latest string) string {
+	return fmt.Sprintf("pinepix %s is available (installed: %s). Upgrade: %s", latest, current, update.InstallCommand())
 }
 
 // rejectUnknownSubcommands makes command groups fail on unknown subcommands.

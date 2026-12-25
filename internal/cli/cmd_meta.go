@@ -40,6 +40,10 @@ func (a *App) newBriefingCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if r := a.updateResult(); r.Latest != "" {
+				resp.RecommendedCLI = r.Latest
+				resp.UpgradeHint = upgradeHint(a.Updates.Current, r.Latest)
+			}
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
 		},
 	}
