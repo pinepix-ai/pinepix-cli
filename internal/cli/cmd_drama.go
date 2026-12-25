@@ -1096,12 +1096,12 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 func (a *App) newDramaBudgetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "budget",
-		Short: "Quote, list, confirm, and cancel drama production budgets (/v1/drama/projects/{id}/budgets)",
+		Short: "Inspect and cancel historical drama budgets (new spending is billed per step)",
 	}
 
 	listCmd := &cobra.Command{
 		Use:   "list <projectId>",
-		Short: "List budgets for a drama project",
+		Short: "List historical budgets for a drama project",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, profile, err := a.newAPIClient()
@@ -1118,45 +1118,9 @@ func (a *App) newDramaBudgetCmd() *cobra.Command {
 		},
 	}
 
-	var (
-		phase string
-		scope []int
-	)
-	quoteCmd := &cobra.Command{
-		Use:   "quote <projectId>",
-		Short: "Create a budget quote for a drama phase",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(phase) == "" {
-				return exitcode.InvalidArg("--phase is required (e.g. PILOT | PRODUCTION)")
-			}
-			payload := map[string]any{
-				"phase": strings.ToUpper(strings.TrimSpace(phase)),
-			}
-			if len(scope) > 0 {
-				payload["scope"] = scope
-			}
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
-				"/v1/drama/projects/"+url.PathEscape(args[0])+"/budgets", payload, false)
-		},
-	}
-	quoteCmd.Flags().StringVar(&phase, "phase", "", "Drama budget phase (e.g. PILOT, PRODUCTION)")
-	quoteCmd.Flags().IntSliceVar(&scope, "episodes", nil, "Episode numbers covered by this budget")
-
-	confirmCmd := &cobra.Command{
-		Use:   "confirm <projectId> <budgetId>",
-		Short: "Confirm a drama budget and freeze credits (enforces X-Credit-Ceiling)",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
-				"/v1/drama/projects/"+url.PathEscape(args[0])+"/budgets/"+url.PathEscape(args[1])+"/confirm",
-				nil, true)
-		},
-	}
-
 	cancelCmd := &cobra.Command{
 		Use:   "cancel <projectId> <budgetId>",
-		Short: "Cancel an unspent drama budget and release frozen credits",
+		Short: "Cancel a historical drama budget and release its remaining frozen credits",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
@@ -1165,7 +1129,7 @@ func (a *App) newDramaBudgetCmd() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(listCmd, quoteCmd, confirmCmd, cancelCmd)
+	cmd.AddCommand(listCmd, cancelCmd)
 	return cmd
 }
 

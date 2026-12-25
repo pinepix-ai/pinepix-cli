@@ -24,7 +24,7 @@
     {
       "name": "pinepix-drama",
       "source": "./skills/pinepix-drama",
-      "description": "PinePix multi-episode drama workspace sync: local Markdown/JSON diff & push, phase budget control, and episode composition.",
+      "description": "PinePix multi-episode drama workspace sync: local Markdown/JSON diff & push, per-step shot production, and episode composition.",
       "version": "0.2.0"
     }
   ]

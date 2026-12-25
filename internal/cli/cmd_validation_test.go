@@ -230,7 +230,7 @@ func TestWorkflowCanvasDramaValidation(t *testing.T) {
 		{name: "drama source missing text", args: []string{"drama", "source-register"}},
 		{name: "drama compose missing clips", args: []string{"drama", "compose", "dr-1", "--episode", "1"}},
 		{name: "drama compose episode zero", args: []string{"drama", "compose", "dr-1", "--episode", "0", "--clips", "[]"}},
-		{name: "drama budget quote missing phase", args: []string{"drama", "budget", "quote", "dr-1"}},
+		{name: "removed drama budget confirm", args: []string{"drama", "budget", "confirm", "dr-1", "b-1", "--credit-ceiling", "300"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

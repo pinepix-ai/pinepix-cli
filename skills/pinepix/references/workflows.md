@@ -61,5 +61,5 @@ pinepix drama create --title "星海回响" --kind STORY --source-type SCRIPT --
 pinepix drama generate bible <projectId> --no-wait --output json
 pinepix drama diff <projectId> --dir ./my-drama --pull --output json
 pinepix drama push <projectId> --dir ./my-drama --dry-run --output json
-pinepix drama budget quote <projectId> --phase PILOT --episodes 1 --output json
+pinepix drama shot image <projectId> --episode 1 --subject S01 --prompt "..." --credit-ceiling <n> --no-wait --output json
 ```

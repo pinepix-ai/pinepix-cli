@@ -21,7 +21,7 @@
       "name": "pinepix-drama",
       "path": "skills/pinepix-drama",
       "entry": "SKILL.md",
-      "description": "Local Markdown/JSON drama workspace sync, budget confirmation, and episode export."
+      "description": "Local Markdown/JSON drama workspace sync, per-step shot production, and episode export."
     }
   ]
 }

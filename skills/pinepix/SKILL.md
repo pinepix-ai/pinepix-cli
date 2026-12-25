@@ -41,4 +41,4 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 - Authentication, headless Linux `PINEPIX_API_KEY` / `PINEPIX_CREDENTIAL_STORAGE=file`, multi-profile management: [`references/auth-and-safety.md`](references/auth-and-safety.md)
 - Video slow-channel batching, voice dub/replace, FlowCanvas sync, team space: [`references/workflows.md`](references/workflows.md)
 - E-commerce & growth pipelines (Remake / Translate / PDP): companion skill `pinepix-commerce`
-- Multi-episode drama Markdown/JSON sync & budgets: companion skill `pinepix-drama`
+- Multi-episode drama Markdown/JSON sync & shot production: companion skill `pinepix-drama`
