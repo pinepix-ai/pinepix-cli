@@ -554,7 +554,7 @@ func TestPhase1ServerContractAlignment(t *testing.T) {
 	// 4. image run / edit / outpaint / remove-bg exact DTO keys
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{
-		"image", "run", "--prompt", "amber bottle", "--model", "seedream", "--resolution", "2K",
+		"image", "run", "--prompt", "amber bottle", "--model", "gemini-nano-banana-3", "--resolution", "2K",
 		"--aspect-ratio", "3:4", "--count", "2", "--ref", "a1,a2", "--no-wait",
 	}); code != exitcode.OK {
 		t.Fatalf("image run failed: code=%d out=%s", code, out.String())
@@ -1281,7 +1281,7 @@ func TestTaskListAndBillingCommands(t *testing.T) {
 					"status":              "SUCCEEDED",
 					"bizType":             "PDP",
 					"bizId":               "456",
-					"modelCode":           "seedream",
+					"modelCode":           "gemini-nano-banana-3",
 					"holdAmount":          40,
 					"activeHeldCredits":   0,
 					"capturedCredits":     30,
