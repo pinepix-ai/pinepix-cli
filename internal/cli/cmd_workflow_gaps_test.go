@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 	var aiTaskPolls atomic.Int32
 
 	var srv *httptest.Server
+	var assetsQuery url.Values
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		okResp := func(traceID string, data any) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -147,6 +149,7 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 			okResp("tr-v-cd", map[string]any{"srt": "1\n00:00:00,000 --> 00:00:01,000\nHi\n"})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/assets":
+			assetsQuery = r.URL.Query()
 			okResp("tr-ast-list", map[string]any{"items": []map[string]any{{"id": "ast-1"}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/assets/ast-1":
 			okResp("tr-ast-get", map[string]any{"id": "ast-1", "kind": "VIDEO"})
@@ -278,6 +281,14 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 
 	// 7. media library & delete confirmation gate
 	runOK("media", "list", "--kind", "VIDEO")
+	if assetsQuery.Has("background") {
+		t.Fatalf("background must be sent only when set: %v", assetsQuery)
+	}
+	runOK("media", "list", "--source-job-type", "audio_tts,VIDEO_DUB", "--source-biz-type", "drama", "--background=false")
+	if assetsQuery.Get("background") != "false" || assetsQuery.Get("sourceBizType") != "drama" ||
+		strings.Join(assetsQuery["sourceJobType"], ",") != "AUDIO_TTS,VIDEO_DUB" {
+		t.Fatalf("unexpected media list filters: %v", assetsQuery)
+	}
 	runOK("media", "get", "ast-1")
 	runOK("media", "promote", "ast-1")
 	if code := app.Execute(context.Background(), []string{"media", "delete", "ast-1"}); code != exitcode.ConfirmationRequired {

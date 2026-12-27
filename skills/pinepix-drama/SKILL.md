@@ -37,6 +37,7 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
    pinepix drama generate storyboard <projectId> --episode 1 --no-wait --output json
    ```
    Follow each `jobId` with `pinepix job watch <jobId> --output json`.
+   Add an episode with `pinepix drama episode add <projectId> --output json`. If the result is unknown (network error or timeout), check `pinepix drama shots <projectId>` before retrying, because each call adds another episode. Only the last episode can be deleted: `pinepix drama episode delete <projectId> --episode <n> --yes --output json`, after the user agrees.
 3. **Pull or diff remote JSON snapshots locally**:
    ```bash
    pinepix drama diff <projectId> --dir ./my-drama --pull --output json
@@ -49,6 +50,9 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
      pinepix drama push <projectId> --dir ./my-drama --output json
      ```
 5. **Control spending per step**: every `drama generate`, `drama shot`, and `drama compose` job is billed on its own; there is no phase budget to confirm first.
+   - Quote planning steps first with `pinepix drama quote <projectId> --step script,storyboard --episode 1 --output json`.
+   - Quote shot or compose jobs by running the submit command with `--dry-run`, wrapping its `.data.payload` under the job type, and passing the array: `pinepix drama quote <projectId> --jobs '[{"image":{...}},{"video":{...}}]' --output json`. Show the user `.data.totalCredits`.
+   - A quoted item with `existingJobId` matched an earlier job by `cacheKey` and costs 0. If its `existingJobStatus` is `FAILED` or `CANCELLED`, use a new `cacheKey` to generate again.
    - Pass `--credit-ceiling <n>` once the user has approved an amount for that job.
    - On exit `10`, show `error.details` to the user, then retry the same command with the approved `--credit-ceiling` and the returned `--idempotency-key`.
 6. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:

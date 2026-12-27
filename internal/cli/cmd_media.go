@@ -53,6 +53,11 @@ func (a *App) newMediaCmd() *cobra.Command {
 		listCursor   string
 		listLimit    int
 	)
+	var (
+		listBizTypes   []string
+		listJobTypes   []string
+		listBackground bool
+	)
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List personal media library assets (GET /v1/assets)",
@@ -70,6 +75,19 @@ func (a *App) newMediaCmd() *cobra.Command {
 				if trimmed := strings.ToUpper(strings.TrimSpace(o)); trimmed != "" {
 					q.Add("origin", trimmed)
 				}
+			}
+			for _, v := range listBizTypes {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					q.Add("sourceBizType", trimmed)
+				}
+			}
+			for _, v := range listJobTypes {
+				if trimmed := strings.ToUpper(strings.TrimSpace(v)); trimmed != "" {
+					q.Add("sourceJobType", trimmed)
+				}
+			}
+			if cmd.Flags().Changed("background") {
+				q.Set("background", strconv.FormatBool(listBackground))
 			}
 			if cmd.Flags().Changed("favorite") {
 				q.Set("favorite", strconv.FormatBool(listFavorite))
@@ -96,6 +114,9 @@ func (a *App) newMediaCmd() *cobra.Command {
 	}
 	listCmd.Flags().StringVar(&listKind, "kind", "", "Filter by kind: IMAGE | VIDEO | AUDIO")
 	listCmd.Flags().StringSliceVar(&listOrigins, "origin", nil, "Optional AssetOrigin filter (repeatable)")
+	listCmd.Flags().StringSliceVar(&listBizTypes, "source-biz-type", nil, "Filter by the business that produced the asset (repeatable)")
+	listCmd.Flags().StringSliceVar(&listJobTypes, "source-job-type", nil, "Filter by producing job type, e.g. AUDIO_TTS (repeatable)")
+	listCmd.Flags().BoolVar(&listBackground, "background", false, "Filter images saved to the background library")
 	listCmd.Flags().BoolVar(&listFavorite, "favorite", false, "Filter favorite assets")
 	listCmd.Flags().StringVar(&listKeyword, "keyword", "", "Optional title keyword filter")
 	listCmd.Flags().StringVar(&listSort, "sort", "LATEST", "Sort order (e.g. LATEST)")
