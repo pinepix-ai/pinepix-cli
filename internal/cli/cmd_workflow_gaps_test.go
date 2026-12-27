@@ -43,12 +43,12 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/ai-tasks/task-ai-1":
 			if aiTaskPolls.Add(1) == 1 {
-				okResp("tr-ai-1", map[string]any{"id": "task-ai-1", "status": "RUNNING"})
+				okResp("tr-ai-1", map[string]any{"taskId": "task-ai-1", "status": "RUNNING"})
 				return
 			}
-			okResp("tr-ai-2", map[string]any{"id": "task-ai-1", "status": "SUCCEEDED", "result": map[string]any{"planId": "p-7"}})
+			okResp("tr-ai-2", map[string]any{"taskId": "task-ai-1", "status": "SUCCEEDED", "result": map[string]any{"planId": "p-7"}})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/ai-tasks/task-ai-stuck":
-			okResp("tr-ai-stuck", map[string]any{"id": "task-ai-stuck", "status": "RUNNING"})
+			okResp("tr-ai-stuck", map[string]any{"taskId": "task-ai-stuck", "status": "RUNNING"})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/products":
 			okResp("tr-prod-list", map[string]any{"items": []map[string]any{{"id": "prod-1", "name": "Serum"}}})
@@ -57,9 +57,9 @@ func TestWorkflowGapCommandsContracts(t *testing.T) {
 			okResp("tr-prod-create", map[string]any{"id": "prod-2", "name": "Cream"})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/products/selling-points/generate-jobs":
 			decodeBody("product_sp")
-			okResp("tr-prod-sp", map[string]any{"id": "task-sp-1", "status": "SUCCEEDED", "result": map[string]any{"sellingPoints": []string{"Hydrating"}}})
+			okResp("tr-prod-sp", map[string]any{"taskId": "task-sp-1", "status": "SUCCEEDED", "result": map[string]any{"sellingPoints": []string{"Hydrating"}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/products/prod-2/build-facts-jobs":
-			okResp("tr-prod-bf", map[string]any{"id": "task-bf-1", "status": "SUCCEEDED", "result": map[string]any{"facts": map[string]any{"brand": "Pine"}}})
+			okResp("tr-prod-bf", map[string]any{"taskId": "task-bf-1", "status": "SUCCEEDED", "result": map[string]any{"facts": map[string]any{"brand": "Pine"}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/products/prod-2/confirm-facts":
 			decodeBody("product_cf")
 			okResp("tr-prod-cf", map[string]any{"id": "prod-2", "factsConfirmed": true})

@@ -29,6 +29,7 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 
 ## Image Generation, Editing, Video Post-Processing, Dubbing & Assets
 
+- **Model selection**: `image run`, `image edit`, and `video run` use a server-provided default when `--model` is omitted and report it as `.data.model`. Pass `--model <key>` (from `pinepix model list`) when the user picked one or you already ran `pinepix estimate` for it.
 - **Image generation**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --count 2 --ref <assetId> --output json`
 - **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
 - **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --channel slow --output json`

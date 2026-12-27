@@ -51,7 +51,6 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
 5. **Control spending per step**: every `drama generate`, `drama shot`, and `drama compose` job is billed on its own; there is no phase budget to confirm first.
    - Pass `--credit-ceiling <n>` once the user has approved an amount for that job.
    - On exit `10`, show `error.details` to the user, then retry the same command with the approved `--credit-ceiling` and the returned `--idempotency-key`.
-   - Projects started under the old phase budgets may still hold frozen credits: check with `pinepix drama budget list <projectId> --output json` and release them with `pinepix drama budget cancel <projectId> <budgetId> --output json` after the user agrees.
 6. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:
    ```bash
    pinepix drama shots <projectId> --episode 1 --output json

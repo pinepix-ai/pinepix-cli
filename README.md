@@ -66,7 +66,7 @@ pinepix
 ├── translate languages | quote | run | status | download | multi (create | list | confirm | reopen | cancel | resume)
 ├── pdp       list | get | plan | generate
 ├── canvas    list | create | get | sync
-├── drama     init | create | list | get | source-register | diff | push | shots | generate | shot | budget | compose | export-jianying
+├── drama     init | create | list | get | source-register | diff | push | shots | generate | shot | compose | export-jianying
 └── space     info | folders | assets
 ```
 

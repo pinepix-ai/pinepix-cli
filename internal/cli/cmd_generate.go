@@ -58,10 +58,10 @@ func (a *App) submitBillableJob(
 	}
 
 	if noWait || job.JobID == "" || job.IsTerminal() {
-		return a.emitSuccess(cmdPath, profile, meta.RequestID, map[string]any{
+		return a.emitSuccess(cmdPath, profile, meta.RequestID, withSubmittedModel(map[string]any{
 			"idempotencyKey": idemKey,
 			"job":            job,
-		})
+		}, payload))
 	}
 
 	finalJob, watchMeta, err := a.watchJob(ctx, client, job.JobID, pollInterval, waitTimeout)
@@ -72,10 +72,18 @@ func (a *App) submitBillableJob(
 	if watchMeta != nil && watchMeta.RequestID != "" {
 		reqID = watchMeta.RequestID
 	}
-	return a.emitSuccess(cmdPath, profile, reqID, map[string]any{
+	return a.emitSuccess(cmdPath, profile, reqID, withSubmittedModel(map[string]any{
 		"idempotencyKey": idemKey,
 		"job":            finalJob,
-	})
+	}, payload))
+}
+
+// withSubmittedModel reports the model that was sent, which may have been chosen by the CLI.
+func withSubmittedModel(data, payload map[string]any) map[string]any {
+	if hasModel(payload) {
+		data["model"] = payload["model"]
+	}
+	return data
 }
 
 func (a *App) newImageCmd() *cobra.Command {
@@ -134,12 +142,15 @@ func (a *App) newImageRunCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
+			if err := a.applyDefaultModel(cmd.Context(), payload, "image"); err != nil {
+				return err
+			}
 			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/images/generations", payload, noWait, interval, timeout)
 		},
 	}
 
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Image generation prompt")
-	cmd.Flags().StringVar(&model, "model", "", "Image model key")
+	cmd.Flags().StringVar(&model, "model", "", "Image model key (defaults to the server's current image model)")
 	cmd.Flags().StringVar(&resolution, "resolution", "1K", "Output image resolution (e.g. 1K, 2K, 4K)")
 	cmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "1:1", "Aspect ratio (e.g. 1:1, 3:4, 16:9)")
 	cmd.Flags().IntVar(&count, "count", 1, "Number of images to generate (maps to n)")
@@ -200,13 +211,16 @@ func (a *App) newImageEditCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
+			if err := a.applyDefaultEditModel(cmd.Context(), payload); err != nil {
+				return err
+			}
 			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/images/edits", payload, noWait, interval, timeout)
 		},
 	}
 	cmd.Flags().StringVar(&source, "source", "", "Staged source image asset ID (maps to sourceAssetId)")
 	cmd.Flags().StringVar(&mask, "mask", "", "Optional staged mask image asset ID (maps to maskAssetId)")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Edit instruction")
-	cmd.Flags().StringVar(&model, "model", "", "Optional model key")
+	cmd.Flags().StringVar(&model, "model", "", "Image model key (defaults to the first model that supports this edit)")
 	cmd.Flags().StringVar(&resolution, "resolution", "", "Optional output resolution (e.g. 1K, 2K)")
 	cmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "", "Optional output aspect ratio")
 	cmd.Flags().IntVar(&count, "count", 1, "Number of edited images to generate (maps to n)")
@@ -384,12 +398,15 @@ func (a *App) newVideoCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
+			if err := a.applyDefaultModel(cmd.Context(), payload, "video"); err != nil {
+				return err
+			}
 			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/generations", payload, noWait, interval, timeout)
 		},
 	}
 
 	runCmd.Flags().StringVar(&prompt, "prompt", "", "Video generation prompt")
-	runCmd.Flags().StringVar(&model, "model", "", "Video model key (e.g. seedance, happywan, minimax-h3, grok)")
+	runCmd.Flags().StringVar(&model, "model", "", "Video model key from `pinepix model list --type video` (defaults to the server's current video model)")
 	runCmd.Flags().IntVar(&durationSec, "duration", 5, "Video duration in seconds (maps to durationSeconds)")
 	runCmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "9:16", "Aspect ratio (e.g. 9:16, 16:9)")
 	runCmd.Flags().StringVar(&resolution, "resolution", "", "Optional output resolution (e.g. 720p, 1080p)")
@@ -465,7 +482,7 @@ func (a *App) newVideoEraseCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (assetId)")
 	cmd.Flags().StringVar(&method, "method", "", "Erase method: AUTO | AUTO_AREA | CUSTOM")
-	cmd.Flags().StringVar(&model, "model", "", "Erase model: STANDARD | PRO")
+	cmd.Flags().StringVar(&model, "model", "", "Erase model: STANDARD | AREA")
 	cmd.Flags().StringVar(&areaRaw, "area", "", "Normalized area JSON {x,y,width,height} for AUTO_AREA")
 	cmd.Flags().StringVar(&areasRaw, "areas", "", "JSON array of normalized areas [{x,y,width,height}] for CUSTOM (1-10)")
 	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoEraseRequest")
@@ -505,7 +522,7 @@ func (a *App) newVideoEnhanceCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (assetId)")
-	cmd.Flags().StringVar(&target, "target", "1080p", "Target enhancement preset (e.g. 1080p, 4K)")
+	cmd.Flags().StringVar(&target, "target", "1080p", "Target enhancement preset (currently 1080p)")
 	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoEnhanceRequest")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration")
@@ -595,7 +612,7 @@ func (a *App) newVideoReframeCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&videoID, "video", "", "Staged source video asset ID (sourceAssetId)")
 	cmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "", "Target aspect ratio (e.g. 9:16, 16:9, 1:1)")
-	cmd.Flags().StringVar(&audioMode, "audio-mode", "", "Optional ReframeAudioMode (e.g. KEEP, MUTE)")
+	cmd.Flags().StringVar(&audioMode, "audio-mode", "", "Optional audio mode: ORIGINAL | REGENERATE")
 	cmd.Flags().StringVar(&model, "model", "", "Optional reframe model key")
 	cmd.Flags().StringVar(&extraJSON, "extra", "", "Additional JSON fields for VideoReframeRequest")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
