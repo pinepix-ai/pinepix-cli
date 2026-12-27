@@ -205,6 +205,9 @@ var extensionRegistry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "kind", Type: "string", Enum: []string{"IMAGE", "VIDEO", "AUDIO"}, Description: "Filter by asset kind."},
 			{Name: "origin", Type: "string[]", Description: "Optional AssetOrigin filter."},
+			{Name: "source-biz-type", Type: "string[]", Description: "Filter by the business that produced the asset."},
+			{Name: "source-job-type", Type: "string[]", Description: "Filter by producing job type, e.g. AUDIO_TTS."},
+			{Name: "background", Type: "boolean", Description: "Filter images saved to the background library."},
 			{Name: "favorite", Type: "boolean", Description: "Filter favorite assets."},
 			{Name: "keyword", Type: "string", Description: "Optional title keyword."},
 			{Name: "sort", Type: "string", Default: "LATEST", Description: "Sort order."},

@@ -393,7 +393,9 @@ func (a *App) newVideoCmd() *cobra.Command {
 				payload["referenceVideoAssetIds"] = refVideos
 			}
 			if len(refAudios) > 0 {
-				payload["referenceAudioAssetIds"] = refAudios
+				if err := addReferenceAudios(payload, refAudios); err != nil {
+					return err
+				}
 			}
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
@@ -415,7 +417,7 @@ func (a *App) newVideoCmd() *cobra.Command {
 	runCmd.Flags().StringVar(&lastFrame, "last-frame", "", "Staged last-frame image asset ID (maps to lastFrameAssetId)")
 	runCmd.Flags().StringSliceVar(&refs, "ref", nil, "Staged reference image asset IDs (maps to referenceImages[{assetId}])")
 	runCmd.Flags().StringSliceVar(&refVideos, "ref-video", nil, "Staged reference video asset IDs (maps to referenceVideoAssetIds)")
-	runCmd.Flags().StringSliceVar(&refAudios, "ref-audio", nil, "Staged reference audio asset IDs (maps to referenceAudioAssetIds)")
+	runCmd.Flags().StringSliceVar(&refAudios, "ref-audio", nil, "Staged reference audio asset IDs, optionally with a role: <assetId>=VOICE_CLONE|VOCAL|BGM|SFX")
 	runCmd.Flags().StringVar(&extraJSON, "extra", "", "Additional model-specific JSON fields")
 	runCmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId without polling")
 	runCmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration before exiting with code 20")
@@ -700,53 +702,6 @@ func (a *App) newVoiceCmd() *cobra.Command {
 	dubCmd.Flags().DurationVar(&dubTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
 	dubCmd.Flags().DurationVar(&dubInterval, "interval", 2*time.Second, "Polling interval")
 
-	var (
-		voiceID      string
-		language     string
-		text         string
-		srtRaw       string
-		srtFile      string
-		ttsVideoID   string
-		ttsExtraJSON string
-		noWait       bool
-		timeout      time.Duration
-		interval     time.Duration
-	)
-	ttsCmd := &cobra.Command{
-		Use:   "tts",
-		Short: "Compatibility alias for video dubbing via POST /v1/videos/dub (prefer `pinepix voice dub`)",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			srtContent, err := resolveSRTInput(srtRaw, srtFile, text)
-			if err != nil {
-				return err
-			}
-			if strings.TrimSpace(ttsVideoID) == "" || strings.TrimSpace(voiceID) == "" || strings.TrimSpace(language) == "" || srtContent == "" {
-				return exitcode.InvalidArg("--video, --voice-id, --language, and --text (or --srt/--srt-file) are required")
-			}
-			payload := map[string]any{
-				"assetId":  strings.TrimSpace(ttsVideoID),
-				"language": strings.TrimSpace(language),
-				"voiceId":  strings.TrimSpace(voiceID),
-				"srt":      srtContent,
-			}
-			if err := mergeExtraJSON(payload, ttsExtraJSON); err != nil {
-				return err
-			}
-			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/dub", payload, noWait, interval, timeout)
-		},
-	}
-	ttsCmd.Flags().StringVar(&voiceID, "voice-id", "", "Voice ID from `pinepix voice list`")
-	ttsCmd.Flags().StringVar(&language, "language", "zh", "Target language code (e.g. zh, en, ja)")
-	ttsCmd.Flags().StringVar(&text, "text", "", "Speech script text (wrapped as SRT)")
-	ttsCmd.Flags().StringVar(&srtRaw, "srt", "", "Inline SRT subtitle text")
-	ttsCmd.Flags().StringVar(&srtFile, "srt-file", "", "Path to a local UTF-8 .srt file")
-	ttsCmd.Flags().StringVar(&ttsVideoID, "video", "", "Staged video asset ID (maps to assetId)")
-	ttsCmd.Flags().StringVar(&ttsExtraJSON, "extra", "", "Additional JSON fields for /v1/videos/dub")
-	ttsCmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
-	ttsCmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration")
-	ttsCmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "Polling interval")
-
 	var replaceLang string
 	replaceVoicesCmd := &cobra.Command{
 		Use:   "replace-voices",
@@ -930,8 +885,42 @@ func (a *App) newVoiceCmd() *cobra.Command {
 	condenseCmd.Flags().StringVar(&cdSRTFile, "srt-file", "", "Path to local UTF-8 .srt file")
 	condenseCmd.Flags().StringVar(&cdText, "text", "", "Plain speech text (wrapped as single-cue SRT)")
 
-	cmd.AddCommand(listCmd, dubCmd, ttsCmd, preflightCmd, condenseCmd, replaceVoicesCmd, replaceCmd)
+	cmd.AddCommand(listCmd, dubCmd, a.newVoiceTTSCmd(), a.newVoiceTTSQuoteCmd(), a.newVoiceTTSCatalogCmd(), preflightCmd, condenseCmd, replaceVoicesCmd, replaceCmd)
 	return cmd
+}
+
+// addReferenceAudios accepts "<assetId>" or "<assetId>=<ROLE>". Once any entry has a role, all entries go to
+// referenceAudios, because the server numbers plain IDs first and prompts refer to audios by position.
+func addReferenceAudios(payload map[string]any, refs []string) error {
+	ids := make([]string, 0, len(refs))
+	audios := make([]map[string]any, 0, len(refs))
+	hasRole := false
+	for _, ref := range refs {
+		id, role, found := strings.Cut(ref, "=")
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return exitcode.InvalidArg("--ref-audio needs an asset ID")
+		}
+		audio := map[string]any{"assetId": id}
+		if found {
+			role = strings.ToUpper(strings.TrimSpace(role))
+			switch role {
+			case "VOICE_CLONE", "VOCAL", "BGM", "SFX":
+			default:
+				return exitcode.InvalidArg("--ref-audio role must be VOICE_CLONE, VOCAL, BGM, or SFX")
+			}
+			audio["role"] = role
+			hasRole = true
+		}
+		ids = append(ids, id)
+		audios = append(audios, audio)
+	}
+	if hasRole {
+		payload["referenceAudios"] = audios
+	} else {
+		payload["referenceAudioAssetIds"] = ids
+	}
+	return nil
 }
 
 func resolveSRTInput(inlineSRT, srtFile, plainText string) (string, error) {

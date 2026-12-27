@@ -34,9 +34,11 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 - **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
 - **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --channel slow --output json`
 - **Video post-processing**: `pinepix video erase --video <id> --method AUTO --no-wait --output json`, `pinepix video enhance --video <id> --target 1080p --no-wait --output json`, `pinepix video trim --video <id> --start-ms 1000 --end-ms 6000 --output json`, `pinepix video reframe --video <id> --aspect-ratio 9:16 --no-wait --output json`
+- **Text to speech (no video needed)**: pick a voice and model with `pinepix voice tts-catalog --output json`, quote with `pinepix voice tts-quote --text-file ./script.txt --voice-id <id> --output json`, then run `pinepix voice tts --text-file ./script.txt --voice-id <id> --language en --output json`. If the quote returns `performanceTagsStripped: true`, tags such as `[laughs]` are ignored by that model.
+- **Reference audio roles**: tag what each audio is for with `pinepix video run --prompt "..." --ref-audio <assetId>=BGM --output json` (`VOICE_CLONE`, `VOCAL`, `BGM`, `SFX`).
 - **Voice preflight, condense & dubbing**: check speech-rate fit with `pinepix voice preflight --video <id> --language en --srt-file ./script.srt --output json` (and shorten overflowing lines via `pinepix voice condense`), list voices via `pinepix voice list --output json`, then submit `pinepix voice dub --video <videoAssetId> --language en --voice-id <id> --srt-file ./script.srt --no-wait --output json`.
 - **Voice replacement**: list preset voices via `pinepix voice replace-voices --language zh --output json`, then run `pinepix voice replace --video <videoAssetId> --voice-id <id> --provider TENCENT_MPS --src-lang zh --no-wait --output json`.
-- **Personal asset library**: `pinepix media list --kind VIDEO --output json`, `pinepix media get <assetId> --output json`, `pinepix media promote <tempAssetId> --output json` (save temporary staged/draft asset permanently), `pinepix media delete <assetId> --yes --output json`.
+- **Personal asset library**: `pinepix media list --kind VIDEO --output json` (narrow with `--source-job-type AUDIO_TTS` or `--background`), `pinepix media get <assetId> --output json`, `pinepix media promote <tempAssetId> --output json` (save temporary staged/draft asset permanently), `pinepix media delete <assetId> --yes --output json`.
 
 ## E-Commerce Vertical Workflows (See Also `pinepix-commerce` Skill)
 
@@ -48,6 +50,7 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 
 ## FlowCanvas Bidirectional Sync & Team Space
 
+- **Canvas copy**: `pinepix canvas clone <projectId> --name "..." --output json`. If the result is unknown, check `pinepix canvas list` before retrying, because each call creates another copy.
 - **Canvas pull / push**: `pinepix canvas sync <projectId> --mode pull --file ./canvas.json --output json` and `pinepix canvas sync <projectId> --mode push --file ./canvas.json --output json` (uses optimistic lock `version` and archives previous local snapshots into `old/`).
 - **Team space**: `pinepix space info --output json`, `pinepix space folders --output json`, `pinepix space assets --output json`.
 

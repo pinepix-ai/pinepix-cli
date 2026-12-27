@@ -56,7 +56,7 @@ pinepix
 ├── estimate
 ├── image     run | edit | outpaint | remove-bg
 ├── video     run | erase | enhance | trim | reframe
-├── voice     list | dub | tts | preflight | condense | replace-voices | replace
+├── voice     list | dub | tts | tts-quote | tts-catalog | preflight | condense | replace-voices | replace
 ├── job       list | get | watch | cancel | download
 ├── ai-task   get | watch
 ├── task      list | billing
@@ -65,8 +65,8 @@ pinepix
 ├── remake    quote | list | status | stop | export-jianying
 ├── translate languages | quote | run | status | download | multi (create | list | confirm | reopen | cancel | resume)
 ├── pdp       list | get | plan | generate
-├── canvas    list | create | get | sync
-├── drama     init | create | list | get | source-register | diff | push | shots | generate | shot | compose | export-jianying
+├── canvas    list | create | get | clone | sync
+├── drama     init | create | list | get | source-register | diff | push | shots | episode (add | delete) | quote | generate | shot | compose | export-jianying
 └── space     info | folders | assets
 ```
 

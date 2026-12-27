@@ -661,6 +661,8 @@ func (a *App) newDramaCmd() *cobra.Command {
 		diffCmd,
 		pushCmd,
 		shotsCmd,
+		a.newDramaEpisodeCmd(),
+		a.newDramaQuoteCmd(),
 		generateCmd,
 		shotCmd,
 		composeCmd,

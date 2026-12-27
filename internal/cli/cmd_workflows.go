@@ -930,7 +930,23 @@ func (a *App) newCanvasCmd() *cobra.Command {
 	syncCmd.Flags().StringVar(&syncMode, "mode", "pull", "Sync direction: pull | push")
 	syncCmd.Flags().StringVar(&syncFile, "file", "", "Local JSON snapshot path (default: canvas-<projectId>.json)")
 
-	cmd.AddCommand(listCmd, createCmd, getCmd, syncCmd)
+	var cloneName string
+	cloneCmd := &cobra.Command{
+		Use:   "clone <projectId>",
+		Short: "Duplicate a FlowCanvas project (POST /v1/canvas-projects/{id}/clone)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			payload := map[string]any{}
+			if v := strings.TrimSpace(cloneName); v != "" {
+				payload["name"] = v
+			}
+			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
+				"/v1/canvas-projects/"+url.PathEscape(args[0])+"/clone", payload, false)
+		},
+	}
+	cloneCmd.Flags().StringVar(&cloneName, "name", "", "Optional name for the copy (the server derives one when omitted)")
+
+	cmd.AddCommand(listCmd, createCmd, getCmd, cloneCmd, syncCmd)
 	return cmd
 }
 
@@ -966,8 +982,13 @@ func (a *App) submitIdempotentAction(
 		}
 		return a.emitSuccess(cmdPath, profile, "", dry)
 	}
+	// A nil map stored in an interface is not nil and would be sent as a JSON null body.
+	var body any
+	if payload != nil {
+		body = payload
+	}
 	var resp any
-	meta, err := client.DoJSON(ctx, method, endpoint, payload, &resp, &api.RequestOptions{
+	meta, err := client.DoJSON(ctx, method, endpoint, body, &resp, &api.RequestOptions{
 		IdempotencyKey: idemKey,
 		CreditCeiling:  ceiling,
 	})
