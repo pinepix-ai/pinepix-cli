@@ -1027,7 +1027,12 @@ func (a *App) submitAsyncAiTask(
 	if err != nil {
 		return err
 	}
-	if noWait || task.ID == "" || task.IsTerminal() {
+	if task.ID == "" && !task.IsTerminal() {
+		return exitcode.WithDetails(exitcode.GeneralError, "TASK_ID_MISSING",
+			"the server accepted the task but returned no task ID; do not resubmit with a new idempotency key",
+			map[string]any{"idempotencyKey": idemKey}, meta.RequestID)
+	}
+	if noWait || task.IsTerminal() {
 		return a.emitSuccess(cmdPath, profile, meta.RequestID, map[string]any{
 			"idempotencyKey": idemKey,
 			"task":           task,

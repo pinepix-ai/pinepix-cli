@@ -195,7 +195,7 @@ func TestGenerateEstimateAndJobValidation(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := app.Execute(context.Background(), []string{"video", "run", "--prompt", "dry bottle", "--dry-run"}); code != exitcode.OK {
+	if code := app.Execute(context.Background(), []string{"video", "run", "--prompt", "dry bottle", "--model", "vid-x", "--dry-run"}); code != exitcode.OK {
 		t.Fatalf("video dry-run failed: %d stdout=%s", code, out.String())
 	}
 	env := decodeEnvelope(t, out)
@@ -233,6 +233,8 @@ func TestWorkflowCanvasDramaValidation(t *testing.T) {
 		{name: "drama source missing text", args: []string{"drama", "source-register"}},
 		{name: "drama compose missing clips", args: []string{"drama", "compose", "dr-1", "--episode", "1"}},
 		{name: "drama compose episode zero", args: []string{"drama", "compose", "dr-1", "--episode", "0", "--clips", "[]"}},
+		{name: "removed drama budget list", args: []string{"drama", "budget", "list", "dr-1"}},
+		{name: "removed drama budget cancel", args: []string{"drama", "budget", "cancel", "dr-1", "b-1"}},
 		{name: "removed drama budget confirm", args: []string{"drama", "budget", "confirm", "dr-1", "b-1", "--credit-ceiling", "300"}},
 	}
 	for _, tc := range cases {

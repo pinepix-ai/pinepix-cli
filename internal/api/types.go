@@ -17,6 +17,19 @@ type BriefingResponse struct {
 	ServerTimestamp string            `json:"serverTimestamp,omitempty"`
 }
 
+// CapabilitiesResponse aligns with GET /v1/open/capabilities (only the fields the CLI selects models by).
+type CapabilitiesResponse struct {
+	Models []ModelCapability `json:"models"`
+}
+
+type ModelCapability struct {
+	Code   string `json:"code"`
+	Limits struct {
+		MaskEdit           bool `json:"maskEdit"`
+		MaxReferenceImages int  `json:"maxReferenceImages"`
+	} `json:"limits"`
+}
+
 type SlowChannelInfo struct {
 	Enabled         bool   `json:"enabled"`
 	DiscountSummary string `json:"discountSummary,omitempty"`
@@ -154,8 +167,10 @@ type EstimateRequest struct {
 }
 
 // AsyncAiTask aligns with GET /v1/ai-tasks/{id} used by PDP planning and other async LLM tasks.
+// The server names the identifier "taskId"; ID mirrors it so existing `id` consumers keep working.
 type AsyncAiTask struct {
 	ID           string          `json:"id"`
+	TaskID       string          `json:"taskId"`
 	TaskType     string          `json:"taskType,omitempty"`
 	Status       string          `json:"status"`
 	Result       json.RawMessage `json:"result,omitempty"`
@@ -163,6 +178,20 @@ type AsyncAiTask struct {
 	ErrorMessage string          `json:"errorMessage,omitempty"`
 	CreatedAt    string          `json:"createdAt,omitempty"`
 	UpdatedAt    string          `json:"updatedAt,omitempty"`
+}
+
+func (t *AsyncAiTask) UnmarshalJSON(data []byte) error {
+	type taskAlias AsyncAiTask
+	var raw taskAlias
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*t = AsyncAiTask(raw)
+	if t.TaskID == "" {
+		t.TaskID = t.ID
+	}
+	t.ID = t.TaskID
+	return nil
 }
 
 func (t *AsyncAiTask) IsTerminal() bool {
@@ -194,17 +223,20 @@ type Job struct {
 	ID          string          `json:"id,omitempty"`
 	JobID       string          `json:"jobId"`
 	Type        string          `json:"type,omitempty"`
-	Status      string          `json:"status"` // QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED | COMPLETED
+	Status      string          `json:"status"` // PENDING | SUBMITTING | RUNNING | NEEDS_RECONCILE | SUCCEEDED | FAILED | CANCELLED
 	Progress    int             `json:"progress,omitempty"`
+	Stage       string          `json:"stage,omitempty"`
 	Model       string          `json:"model,omitempty"`
 	Channel     string          `json:"channel,omitempty"`
-	CreditsUsed int64           `json:"creditsUsed,omitempty"`
+	Credits     *int64          `json:"credits,omitempty"`
 	DownloadURL string          `json:"downloadUrl,omitempty"`
 	Result      json.RawMessage `json:"result,omitempty"`
 	Outputs     json.RawMessage `json:"outputs,omitempty"`
 	ErrorCode   string          `json:"errorCode,omitempty"`
 	ErrorMsg    string          `json:"errorMessage,omitempty"`
 	CreatedAt   string          `json:"createdAt,omitempty"`
+	StartedAt   string          `json:"startedAt,omitempty"`
+	FinishedAt  string          `json:"finishedAt,omitempty"`
 	UpdatedAt   string          `json:"updatedAt,omitempty"`
 }
 

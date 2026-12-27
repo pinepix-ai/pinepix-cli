@@ -650,7 +650,6 @@ func (a *App) newDramaCmd() *cobra.Command {
 	exportJianyingCmd.Flags().StringVar(&jyTitle, "title", "", "Optional Jianying draft title")
 	exportJianyingCmd.Flags().StringVar(&jyTarget, "target", "", "Optional target client (e.g. jianying, capcut)")
 
-	budgetCmd := a.newDramaBudgetCmd()
 	generateCmd := a.newDramaGenerateCmd()
 	shotCmd := a.newDramaShotCmd()
 	cmd.AddCommand(
@@ -664,7 +663,6 @@ func (a *App) newDramaCmd() *cobra.Command {
 		shotsCmd,
 		generateCmd,
 		shotCmd,
-		budgetCmd,
 		composeCmd,
 		exportJianyingCmd,
 	)
@@ -1090,46 +1088,6 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 	transcribeCmd.Flags().DurationVar(&asrInterval, "interval", 3*time.Second, "Polling interval")
 
 	cmd.AddCommand(videoSpecCmd, imageCmd, ttsCmd, videoCmd, lipsyncCmd, transcribeCmd)
-	return cmd
-}
-
-func (a *App) newDramaBudgetCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "budget",
-		Short: "Inspect and cancel historical drama budgets (new spending is billed per step)",
-	}
-
-	listCmd := &cobra.Command{
-		Use:   "list <projectId>",
-		Short: "List historical budgets for a drama project",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, profile, err := a.newAPIClient()
-			if err != nil {
-				return err
-			}
-			var resp any
-			meta, err := client.DoJSON(cmd.Context(), http.MethodGet,
-				"/v1/drama/projects/"+url.PathEscape(args[0])+"/budgets", nil, &resp, nil)
-			if err != nil {
-				return err
-			}
-			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
-		},
-	}
-
-	cancelCmd := &cobra.Command{
-		Use:   "cancel <projectId> <budgetId>",
-		Short: "Cancel a historical drama budget and release its remaining frozen credits",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.submitIdempotentAction(cmd.Context(), cmd.CommandPath(), http.MethodPost,
-				"/v1/drama/projects/"+url.PathEscape(args[0])+"/budgets/"+url.PathEscape(args[1])+"/cancel",
-				nil, false)
-		},
-	}
-
-	cmd.AddCommand(listCmd, cancelCmd)
 	return cmd
 }
 

@@ -21,7 +21,7 @@ var extensionRegistry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "taskId", Type: "string", Required: true, Description: "AsyncAiTask ID."},
 		},
-		Example: "pinepix ai-task get task_123 --output json",
+		Example: "pinepix ai-task get at_123 --output json",
 	},
 	"ai-task watch": {
 		Command:     "ai-task watch",
@@ -36,7 +36,7 @@ var extensionRegistry = map[string]CommandSchema{
 			{Name: "interval", Type: "duration", Default: "3s", Description: "Polling interval."},
 			{Name: "timeout", Type: "duration", Default: "5m", Description: "Maximum wait duration before exiting with code 20."},
 		},
-		Example: "pinepix ai-task watch task_123 --timeout 5m --output json",
+		Example: "pinepix ai-task watch at_123 --timeout 5m --output json",
 	},
 	"product list": {
 		Command:     "product list",
@@ -335,7 +335,7 @@ var extensionRegistry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "video", Type: "string", Required: true, Description: "Staged source video asset ID (assetId)."},
 			{Name: "method", Type: "string", Enum: []string{"AUTO", "AUTO_AREA", "CUSTOM"}, Description: "Erase method."},
-			{Name: "model", Type: "string", Enum: []string{"STANDARD", "PRO"}, Description: "Erase model."},
+			{Name: "model", Type: "string", Enum: []string{"STANDARD", "AREA"}, Description: "Erase model."},
 			{Name: "area", Type: "json", Description: "Normalized area JSON {x,y,width,height} for AUTO_AREA."},
 			{Name: "areas", Type: "json", Description: "JSON array of normalized areas for CUSTOM (1-10)."},
 			{Name: "extra", Type: "json", Description: "Additional JSON fields."},
@@ -355,7 +355,7 @@ var extensionRegistry = map[string]CommandSchema{
 		ExitCodes:   []int{0, 1, 2, 10, 11, 13, 20},
 		Params: []ParamSchema{
 			{Name: "video", Type: "string", Required: true, Description: "Staged source video asset ID (assetId)."},
-			{Name: "target", Type: "string", Default: "1080p", Description: "Target resolution preset (e.g. 1080p, 4K)."},
+			{Name: "target", Type: "string", Default: "1080p", Description: "Target resolution preset (currently 1080p)."},
 			{Name: "extra", Type: "json", Description: "Additional JSON fields."},
 			{Name: "no-wait", Type: "boolean", Default: false, Description: "Return immediately with jobId."},
 			{Name: "timeout", Type: "duration", Default: "10m", Description: "Maximum wait duration."},
@@ -393,7 +393,7 @@ var extensionRegistry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "video", Type: "string", Required: true, Description: "Staged source video asset ID (sourceAssetId)."},
 			{Name: "aspect-ratio", Type: "string", Required: true, Description: "Target aspect ratio (e.g. 9:16, 16:9)."},
-			{Name: "audio-mode", Type: "string", Description: "Optional ReframeAudioMode."},
+			{Name: "audio-mode", Type: "string", Enum: []string{"ORIGINAL", "REGENERATE"}, Description: "Optional audio mode."},
 			{Name: "model", Type: "string", Description: "Optional reframe model key."},
 			{Name: "extra", Type: "json", Description: "Additional JSON fields."},
 			{Name: "no-wait", Type: "boolean", Default: false, Description: "Return immediately with jobId."},

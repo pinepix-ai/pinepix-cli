@@ -210,6 +210,8 @@ func TestCreditCeilingHITLAndJobWatchDownload(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/v1/open/briefing":
+			_ = json.NewEncoder(w).Encode(map[string]any{"defaultModels": map[string]string{"video": "vid-default"}})
 		case "/v1/videos/generations":
 			seenIdemKeys = append(seenIdemKeys, r.Header.Get(api.HeaderIdempotencyKey))
 			if r.Header.Get(api.HeaderCreditCeiling) != "80" {
@@ -440,6 +442,8 @@ func TestPhase1ServerContractAlignment(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["image_rmbg"] = body
 			okResp("tr-img-rmbg", map[string]any{"id": "job-rmbg-1", "status": "QUEUED"})
+		case "/v1/open/briefing":
+			okResp("tr-brief", map[string]any{"defaultModels": map[string]string{"video": "vid-default"}})
 		case "/v1/videos/generations":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -723,6 +727,8 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 		}
 
 		switch r.URL.Path {
+		case "/v1/open/briefing":
+			okResp("tr-brief", map[string]any{"defaultModels": map[string]string{"video": "vid-default"}})
 		case "/v1/videos/generations":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -742,16 +748,16 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["pdp_plan"] = body
-			okResp("tr-pdp-1", map[string]any{"id": "task-pdp-1", "status": "RUNNING"})
+			okResp("tr-pdp-1", map[string]any{"taskId": "task-pdp-1", "status": "RUNNING"})
 		case "/v1/ai-tasks/task-pdp-1":
-			okResp("tr-pdp-done", map[string]any{"id": "task-pdp-1", "status": "SUCCEEDED", "result": map[string]any{"planId": "plan-9"}})
+			okResp("tr-pdp-done", map[string]any{"taskId": "task-pdp-1", "status": "SUCCEEDED", "result": map[string]any{"planId": "plan-9"}})
 		case "/v1/product-plans/plan-9/generate-batch-jobs":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["pdp_gen"] = body
-			okResp("tr-pdp-gen", map[string]any{"id": "task-pdp-gen-1", "status": "RUNNING"})
+			okResp("tr-pdp-gen", map[string]any{"taskId": "task-pdp-gen-1", "status": "RUNNING"})
 		case "/v1/ai-tasks/task-pdp-gen-1":
-			okResp("tr-pdp-gen-done", map[string]any{"id": "task-pdp-gen-1", "status": "SUCCEEDED", "result": map[string]any{"submitted": 4}})
+			okResp("tr-pdp-gen-done", map[string]any{"taskId": "task-pdp-gen-1", "status": "SUCCEEDED", "result": map[string]any{"submitted": 4}})
 		case "/v1/canvas-projects/cv-1":
 			if r.Method == http.MethodGet {
 				okResp("tr-cv-get", map[string]any{"id": "cv-1", "name": "Demo Canvas", "version": 3, "doc": map[string]any{"nodes": []any{}}})
@@ -1042,14 +1048,14 @@ func TestPDPGenerateAsyncContract(t *testing.T) {
 			gotCeiling = r.Header.Get(api.HeaderCreditCeiling)
 			gotTask = r.Header.Get(api.HeaderTaskKey)
 			_ = json.NewDecoder(r.Body).Decode(&gotBody)
-			okResp(w, "tr-gen", map[string]any{"id": "task-gen-9", "status": "RUNNING"})
+			okResp(w, "tr-gen", map[string]any{"taskId": "task-gen-9", "status": "RUNNING"})
 		case "/v1/ai-tasks/task-gen-9":
 			n := polls.Add(1)
 			if n == 1 {
-				okResp(w, "tr-gen-poll-1", map[string]any{"id": "task-gen-9", "status": "RUNNING"})
+				okResp(w, "tr-gen-poll-1", map[string]any{"taskId": "task-gen-9", "status": "RUNNING"})
 				return
 			}
-			okResp(w, "tr-gen-poll-2", map[string]any{"id": "task-gen-9", "status": "SUCCEEDED", "result": map[string]any{"submitted": 2}})
+			okResp(w, "tr-gen-poll-2", map[string]any{"taskId": "task-gen-9", "status": "SUCCEEDED", "result": map[string]any{"submitted": 2}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -1108,9 +1114,9 @@ func TestPDPGenerateAsyncContract(t *testing.T) {
 	timeoutSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/product-plans/plan-9/generate-batch-jobs":
-			okResp(w, "tr-gen-to", map[string]any{"id": "task-gen-timeout", "status": "RUNNING"})
+			okResp(w, "tr-gen-to", map[string]any{"taskId": "task-gen-timeout", "status": "RUNNING"})
 		case "/v1/ai-tasks/task-gen-timeout":
-			okResp(w, "tr-gen-to-poll", map[string]any{"id": "task-gen-timeout", "status": "RUNNING"})
+			okResp(w, "tr-gen-to-poll", map[string]any{"taskId": "task-gen-timeout", "status": "RUNNING"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
