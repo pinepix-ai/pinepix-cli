@@ -194,6 +194,11 @@ func (t *AsyncAiTask) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// Succeeded reports whether the task finished with a result.
+func (t *AsyncAiTask) Succeeded() bool {
+	return t != nil && isSuccessStatus(t.Status)
+}
+
 func (t *AsyncAiTask) IsTerminal() bool {
 	if t == nil {
 		return false
@@ -216,6 +221,15 @@ type EstimateResponse struct {
 	SlowChannelCredits      *int64 `json:"slowChannelCredits,omitempty"`
 	RechargeURL             string `json:"rechargeUrl,omitempty"`
 	ConfirmationRequired    bool   `json:"confirmationRequired,omitempty"`
+}
+
+func isSuccessStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "SUCCEEDED", "COMPLETED":
+		return true
+	default:
+		return false
+	}
 }
 
 // Job aligns with GET /v1/jobs/{id} (JobView uses "id" while remaining compatible with "jobId").
@@ -263,6 +277,11 @@ func (j *Job) UnmarshalJSON(data []byte) error {
 		j.Status = strings.ToUpper(strings.TrimSpace(j.Status))
 	}
 	return nil
+}
+
+// Succeeded reports whether the job finished with a result.
+func (j *Job) Succeeded() bool {
+	return j != nil && isSuccessStatus(j.Status)
 }
 
 func (j *Job) IsTerminal() bool {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ type GlobalFlags struct {
 	HasCeiling     bool
 	IdempotencyKey string
 	Task           string
+	TaskBudget     int64
+	HasTaskBudget  bool
 }
 
 // taskKeyPattern matches pinepix-server TaskAttributionContext.
@@ -181,6 +184,40 @@ func (a *App) resolveTaskKey() (string, error) {
 	return raw, nil
 }
 
+// resolveTaskBudget returns the credit budget shared by every job under the task key, or nil when unset.
+func (a *App) resolveTaskBudget(taskKey string) (*int64, error) {
+	budget := a.flags.TaskBudget
+	if !a.flags.HasTaskBudget {
+		raw := strings.TrimSpace(a.getenv(config.EnvTaskBudget))
+		if raw == "" {
+			return nil, nil
+		}
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return nil, exitcode.InvalidArg(config.EnvTaskBudget + " must be a non-negative integer")
+		}
+		budget = parsed
+	}
+	if budget < 0 {
+		return nil, exitcode.InvalidArg("the task credit budget must be >= 0")
+	}
+	if taskKey == "" {
+		return nil, exitcode.InvalidArg("a task credit budget needs --task (or PINEPIX_TASK) to know which jobs it covers")
+	}
+	return &budget, nil
+}
+
+// addTaskInfo reports the task attribution of a dry run.
+func addTaskInfo(dry map[string]any, client *api.Client) map[string]any {
+	if client.TaskKey != "" {
+		dry["taskKey"] = client.TaskKey
+	}
+	if client.TaskBudget != nil {
+		dry["taskCreditBudget"] = *client.TaskBudget
+	}
+	return dry
+}
+
 func (a *App) newAPIClient() (*api.Client, string, error) {
 	profileName, baseURL, _, err := a.resolveProfileAndBaseURL()
 	if err != nil {
@@ -190,9 +227,14 @@ func (a *App) newAPIClient() (*api.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	taskBudget, err := a.resolveTaskBudget(taskKey)
+	if err != nil {
+		return nil, "", err
+	}
 	client := api.NewClient(baseURL)
 	client.HostPlatform = auth.DetectHostPlatformFromLookup(a.getenv)
 	client.TaskKey = taskKey
+	client.TaskBudget = taskBudget
 	if a.HTTPClient != nil {
 		client.HTTPClient = a.HTTPClient
 		client.UploadClient = a.HTTPClient

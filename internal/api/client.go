@@ -29,6 +29,7 @@ const (
 	HeaderClientChannel  = "X-Client-Channel"
 	HeaderHostPlatform   = "X-Agent-Host"
 	HeaderTaskKey        = "X-Pinepix-Task"
+	HeaderTaskBudget     = "X-Task-Credit-Budget"
 )
 
 type AuthProvider func(ctx context.Context) (string, error)
@@ -41,8 +42,11 @@ type Client struct {
 	UserAgent      string
 	HostPlatform   string
 	TaskKey        string
+	TaskBudget     *int64 // caps the total credits of all jobs under TaskKey
 	AuthProvider   AuthProvider
 	OnUnauthorized UnauthorizedRefresher
+
+	taskBudgetConfirmed bool
 }
 
 type RequestOptions struct {
@@ -58,6 +62,7 @@ type RequestOptions struct {
 type ResponseMeta struct {
 	StatusCode int
 	RequestID  string
+	TaskBudget string // echoed by servers that enforce X-Task-Credit-Budget
 }
 
 func NewClient(baseURL string) *Client {
@@ -75,6 +80,33 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 	if opts == nil {
 		opts = &RequestOptions{}
 	}
+	if opts.IdempotencyKey != "" {
+		if err := c.requireTaskBudgetSupport(ctx); err != nil {
+			return nil, exitcode.AddDetails(err, map[string]any{"idempotencyKey": opts.IdempotencyKey})
+		}
+	}
+	meta, err := c.doJSON(ctx, method, path, reqBody, out, opts)
+	return meta, withRetryGuidance(err, method, path, opts.IdempotencyKey, meta)
+}
+
+// requireTaskBudgetSupport stops a write before it is sent when the server would silently ignore the task budget.
+func (c *Client) requireTaskBudgetSupport(ctx context.Context) error {
+	if c.TaskBudget == nil || c.taskBudgetConfirmed {
+		return nil
+	}
+	meta, err := c.doJSON(ctx, http.MethodGet, "/v1/open/briefing", nil, nil, &RequestOptions{})
+	if err != nil {
+		return err
+	}
+	if meta.TaskBudget != strconv.FormatInt(*c.TaskBudget, 10) {
+		return exitcode.New(exitcode.GeneralError, "TASK_BUDGET_UNSUPPORTED",
+			"the server did not confirm that it enforces --task-credit-budget, so nothing was submitted; check the login with `pinepix auth status`, or drop the budget and use --credit-ceiling on each step")
+	}
+	c.taskBudgetConfirmed = true
+	return nil
+}
+
+func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, out any, opts *RequestOptions) (*ResponseMeta, error) {
 	var payload []byte
 	if reqBody != nil {
 		var err error
@@ -121,10 +153,11 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 	meta := &ResponseMeta{
 		StatusCode: resp.StatusCode,
 		RequestID:  serverReqID,
+		TaskBudget: resp.Header.Get(HeaderTaskBudget),
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return meta, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID, opts.IdempotencyKey)
+		return meta, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID)
 	}
 
 	if out != nil && len(bytes.TrimSpace(bodyBytes)) > 0 {
@@ -187,6 +220,9 @@ func (c *Client) sendOnce(
 	}
 	if taskKey != "" {
 		req.Header.Set(HeaderTaskKey, taskKey)
+	}
+	if c.TaskBudget != nil && !opts.SkipAuth {
+		req.Header.Set(HeaderTaskBudget, strconv.FormatInt(*c.TaskBudget, 10))
 	}
 
 	httpClient := c.HTTPClient
@@ -302,7 +338,7 @@ func decodeSuccessPayload(body []byte, out any) error {
 	return json.Unmarshal(body, out)
 }
 
-func mapHTTPError(status int, body []byte, requestID, idempotencyKey string) error {
+func mapHTTPError(status int, body []byte, requestID string) error {
 	var parsed apiErrorEnvelope
 	_ = json.Unmarshal(body, &parsed)
 
@@ -328,17 +364,8 @@ func mapHTTPError(status int, body []byte, requestID, idempotencyKey string) err
 	if details == nil && len(parsed.Data) > 0 {
 		details = parsed.Data
 	}
-	if idempotencyKey != "" {
-		if details == nil {
-			details = make(map[string]any)
-		}
-		if _, exists := details["idempotencyKey"]; !exists {
-			details["idempotencyKey"] = idempotencyKey
-		}
-	}
-
 	switch errCode {
-	case "CREDIT_APPROVAL_REQUIRED", "CONFIRMATION_REQUIRED":
+	case "CREDIT_APPROVAL_REQUIRED", "TASK_BUDGET_EXCEEDED", "CONFIRMATION_REQUIRED":
 		return exitcode.ConfirmationError(errCode, msg, details, requestID)
 	case "CREDIT_INSUFFICIENT", "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_FEATURE_NOT_INCLUDED", "PLAN_UPGRADE_REQUIRED", "ACCOUNT_DISABLED", "POLICY_BLOCKED", "FORBIDDEN":
 		return exitcode.PolicyError(errCode, msg, details, requestID)
@@ -423,7 +450,7 @@ func (c *Client) PollDeviceToken(ctx context.Context, deviceCode string) (*auth.
 		return nil, &auth.DevicePollError{Code: "access_denied", Message: msg}
 	default:
 		serverReqID := resolveResponseRequestID(resp.Header.Get(HeaderRequestID), bodyBytes, reqID)
-		return nil, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID, "")
+		return nil, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID)
 	}
 }
 

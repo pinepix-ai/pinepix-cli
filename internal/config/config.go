@@ -17,6 +17,7 @@ const (
 	EnvBaseURL         = "PINEPIX_BASE_URL"
 	EnvProfile         = "PINEPIX_PROFILE"
 	EnvTaskKey         = "PINEPIX_TASK"
+	EnvTaskBudget      = "PINEPIX_TASK_CREDIT_BUDGET"
 )
 
 // Profile stores non-sensitive metadata for a named CLI profile.

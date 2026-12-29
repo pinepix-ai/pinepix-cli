@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
@@ -24,16 +23,25 @@ func (a *App) submitBillableJob(
 	noWait bool,
 	pollInterval, waitTimeout time.Duration,
 ) error {
+	return a.submitBillableJobThen(ctx, cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, nil)
+}
+
+// submitBillableJobThen is submitBillableJob with an optional step that runs once the job is terminal.
+// The fields it returns are added to the command output.
+func (a *App) submitBillableJobThen(
+	ctx context.Context,
+	cmdPath, endpoint string,
+	payload map[string]any,
+	noWait bool,
+	pollInterval, waitTimeout time.Duration,
+	onTerminal func(context.Context, *api.Client, *api.Job) (map[string]any, error),
+) error {
 	client, profile, err := a.newAPIClient()
 	if err != nil {
 		return err
 	}
 
-	idemKey := strings.TrimSpace(a.flags.IdempotencyKey)
-	if idemKey == "" {
-		idemKey = "idem-" + uuid.NewString()
-	}
-
+	idemKey := a.idempotencyKey()
 	if a.flags.DryRun {
 		dry := map[string]any{
 			"dryRun":         true,
@@ -42,10 +50,7 @@ func (a *App) submitBillableJob(
 			"creditCeiling":  a.creditCeilingPtr(),
 			"payload":        payload,
 		}
-		if client.TaskKey != "" {
-			dry["taskKey"] = client.TaskKey
-		}
-		return a.emitSuccess(cmdPath, profile, "", dry)
+		return a.emitSuccess(cmdPath, profile, "", addTaskInfo(dry, client))
 	}
 
 	var job api.Job
@@ -57,25 +62,36 @@ func (a *App) submitBillableJob(
 		return err
 	}
 
-	if noWait || job.JobID == "" || job.IsTerminal() {
-		return a.emitSuccess(cmdPath, profile, meta.RequestID, withSubmittedModel(map[string]any{
-			"idempotencyKey": idemKey,
-			"job":            job,
-		}, payload))
-	}
-
-	finalJob, watchMeta, err := a.watchJob(ctx, client, job.JobID, pollInterval, waitTimeout)
-	if err != nil {
-		return err
-	}
+	finalJob := &job
 	reqID := meta.RequestID
-	if watchMeta != nil && watchMeta.RequestID != "" {
-		reqID = watchMeta.RequestID
+	if !noWait && job.JobID != "" && !job.IsTerminal() {
+		watched, watchMeta, err := a.watchJob(ctx, client, job.JobID, pollInterval, waitTimeout)
+		if err != nil {
+			return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey})
+		}
+		finalJob = watched
+		if watchMeta != nil && watchMeta.RequestID != "" {
+			reqID = watchMeta.RequestID
+		}
 	}
-	return a.emitSuccess(cmdPath, profile, reqID, withSubmittedModel(map[string]any{
+	data := map[string]any{
 		"idempotencyKey": idemKey,
 		"job":            finalJob,
-	}, payload))
+	}
+	if onTerminal != nil && !noWait && finalJob.IsTerminal() {
+		extra, err := onTerminal(ctx, client, finalJob)
+		if err != nil && finalJob.Succeeded() {
+			return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey})
+		}
+		for k, v := range extra {
+			data[k] = v
+		}
+	}
+	data = withSubmittedModel(data, payload)
+	if err := jobFailure(finalJob, data, reqID); err != nil {
+		return err
+	}
+	return a.emitSuccess(cmdPath, profile, reqID, data)
 }
 
 // withSubmittedModel reports the model that was sent, which may have been chosen by the CLI.

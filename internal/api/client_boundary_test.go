@@ -130,22 +130,11 @@ func TestMapHTTPErrorStatusFallbacksAndIdempotency(t *testing.T) {
 		{status: http.StatusBadGateway, body: `{}`, want: exitcode.GeneralError, code: "HTTP_502"},
 	}
 	for _, tc := range cases {
-		err := mapHTTPError(tc.status, []byte(tc.body), "req-fallback", "idem-keep")
+		err := mapHTTPError(tc.status, []byte(tc.body), "req-fallback")
 		ce := exitcode.AsCoded(err)
 		if ce.Code != tc.want || ce.ErrCode != tc.code {
 			t.Errorf("status=%d body=%s: got exit=%d code=%s (%v)", tc.status, tc.body, ce.Code, ce.ErrCode, err)
 		}
-		details, _ := ce.Details.(map[string]any)
-		if details["idempotencyKey"] != "idem-keep" {
-			t.Errorf("status=%d: expected idempotencyKey preserved, got %+v", tc.status, ce.Details)
-		}
-	}
-
-	existing := mapHTTPError(http.StatusConflict, []byte(`{"code":"CREDIT_APPROVAL_REQUIRED","message":"need","details":{"idempotencyKey":"already"}}`), "req-x", "idem-new")
-	ce := exitcode.AsCoded(existing)
-	details, _ := ce.Details.(map[string]any)
-	if details["idempotencyKey"] != "already" {
-		t.Fatalf("must not overwrite existing idempotencyKey, got %+v", details)
 	}
 }
 

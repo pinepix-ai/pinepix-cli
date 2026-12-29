@@ -1,0 +1,775 @@
+{
+  "DELETE /v1/assets/{id}": {},
+  "DELETE /v1/drama/projects/{projectId}/episodes/{episodeNumber}": {},
+  "GET /v1/ai-tasks/{taskId}": {
+    "response": [
+      "taskId",
+      "status",
+      "result",
+      "errorCode",
+      "errorMessage"
+    ]
+  },
+  "GET /v1/assets": {
+    "query": [
+      "kind",
+      "limit",
+      "sort"
+    ]
+  },
+  "GET /v1/assets/{id}": {},
+  "GET /v1/assets/{id}/download": {},
+  "GET /v1/audio/tts/catalog": {},
+  "GET /v1/canvas-projects": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/canvas-projects/{id}": {},
+  "GET /v1/characters": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/characters/voices": {
+    "query": [
+      "lang"
+    ]
+  },
+  "GET /v1/characters/{id}": {},
+  "GET /v1/credits": {},
+  "GET /v1/credits/ledger": {
+    "query": [
+      "limit",
+      "scope"
+    ]
+  },
+  "GET /v1/drama/projects": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/drama/projects/{projectId}": {},
+  "GET /v1/drama/projects/{projectId}/episodes": {},
+  "GET /v1/drama/projects/{projectId}/episodes/{episodeNumber}": {},
+  "GET /v1/drama/projects/{projectId}/episodes/{episodeNumber}/shots/{shotId}/video-spec": {},
+  "GET /v1/jobs": {
+    "query": [
+      "limit",
+      "status"
+    ]
+  },
+  "GET /v1/jobs/{id}": {
+    "response": [
+      "id",
+      "status",
+      "result",
+      "errorCode",
+      "errorMessage"
+    ]
+  },
+  "GET /v1/open/briefing": {
+    "response": [
+      "defaultModels"
+    ]
+  },
+  "GET /v1/open/capabilities": {
+    "query": [
+      "model",
+      "type"
+    ]
+  },
+  "GET /v1/open/tasks": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/open/tasks/billing": {
+    "query": [
+      "task"
+    ]
+  },
+  "GET /v1/product-plans": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/product-plans/{id}": {},
+  "GET /v1/products": {
+    "query": [
+      "keyword",
+      "limit"
+    ]
+  },
+  "GET /v1/products/{id}": {},
+  "GET /v1/remakes": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/remakes/managed": {
+    "query": [
+      "limit",
+      "sort"
+    ]
+  },
+  "GET /v1/remakes/managed/{id}": {},
+  "GET /v1/remakes/options": {},
+  "GET /v1/remakes/{id}": {
+    "response": [
+      "id",
+      "status",
+      "errorCode",
+      "errorMessage",
+      "finalAssetId",
+      "currentJob.id",
+      "importJob.id",
+      "segments[].id",
+      "segments[].seq",
+      "segments[].status",
+      "segments[].imageStatus",
+      "segments[].errorCode",
+      "segments[].errorMessage",
+      "segments[].job.id",
+      "segments[].imageJob.id"
+    ]
+  },
+  "GET /v1/team": {},
+  "GET /v1/team/assets": {
+    "query": [
+      "limit"
+    ]
+  },
+  "GET /v1/team/folders": {},
+  "GET /v1/videos/dub/voices": {},
+  "GET /v1/videos/translate/languages": {},
+  "GET /v1/videos/translate/quote": {
+    "query": [
+      "assetId",
+      "burnSubtitle"
+    ]
+  },
+  "GET /v1/videos/translate/tasks": {},
+  "GET /v1/videos/translate/tasks/{taskId}": {},
+  "GET /v1/videos/translations/{jobId}/subtitle": {},
+  "GET /v1/videos/voice-replace/voices": {
+    "query": [
+      "language"
+    ]
+  },
+  "PATCH /v1/remakes/{id}/segments/{segmentId}": {
+    "body": {
+      "voiceover": "string"
+    }
+  },
+  "PATCH /v1/remakes/{id}/settings": {
+    "body": {
+      "clearImageModel": "boolean",
+      "videoChannel": "string:NORMAL|SLOW",
+      "videoModel": "string"
+    }
+  },
+  "POST /v1/assets/{id}/promote": {},
+  "POST /v1/audio/tts": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "text",
+      "voiceId"
+    ],
+    "body": {
+      "language": "string",
+      "text": "string",
+      "voiceId": "string"
+    }
+  },
+  "POST /v1/audio/tts/quote": {
+    "requiredBody": [
+      "text"
+    ],
+    "body": {
+      "text": "string",
+      "voiceId": "string"
+    }
+  },
+  "POST /v1/canvas-projects": {
+    "body": {
+      "name": "string"
+    }
+  },
+  "POST /v1/canvas-projects/{id}/clone": {
+    "body": {
+      "name": "string"
+    }
+  },
+  "POST /v1/characters": {
+    "requiredBody": [
+      "name"
+    ],
+    "body": {
+      "mainAssetId": "int64",
+      "name": "string"
+    }
+  },
+  "POST /v1/drama/projects": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "kind",
+      "sourceType",
+      "title"
+    ],
+    "body": {
+      "kind": "string:STORY|COMMERCE",
+      "sourceFileId": "int64",
+      "sourceType": "string:IDEA|NOVEL|SCRIPT|PRODUCT",
+      "title": "string"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/bible/generate": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/drama/projects/{projectId}/episodes": {},
+  "POST /v1/drama/projects/{projectId}/episodes/{episodeNumber}/jianying-draft": {
+    "body": {
+      "target": "string"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/episodes/{episodeNumber}/script/generate": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/drama/projects/{projectId}/episodes/{episodeNumber}/storyboard/generate": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/drama/projects/{projectId}/jobs/export": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "clips",
+      "episodeNumber"
+    ],
+    "body": {
+      "clips": "array",
+      "clips[]": "object",
+      "clips[].videoAssetId": "string",
+      "episodeNumber": "integer"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/jobs/image": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "prompt",
+      "subject"
+    ],
+    "body": {
+      "episodeNumber": "integer",
+      "prompt": "string",
+      "subject": "string"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/jobs/lipsync": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "audioAssetId",
+      "durationSeconds",
+      "episodeNumber",
+      "subject",
+      "videoAssetId"
+    ],
+    "body": {
+      "audioAssetId": "int64",
+      "durationSeconds": "number",
+      "episodeNumber": "integer",
+      "offsetSeconds": "number",
+      "subject": "string",
+      "videoAssetId": "int64"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/jobs/transcribe": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "durationSeconds",
+      "episodeNumber",
+      "subject",
+      "videoAssetId"
+    ],
+    "body": {
+      "durationSeconds": "integer",
+      "episodeNumber": "integer",
+      "subject": "string",
+      "videoAssetId": "int64"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/jobs/tts": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "subject",
+      "text",
+      "voiceId"
+    ],
+    "body": {
+      "episodeNumber": "integer",
+      "subject": "string",
+      "text": "string",
+      "voiceId": "string"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/jobs/video": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "durationSeconds",
+      "episodeNumber",
+      "prompt",
+      "subject"
+    ],
+    "body": {
+      "durationSeconds": "integer",
+      "episodeNumber": "integer",
+      "prompt": "string",
+      "subject": "string"
+    }
+  },
+  "POST /v1/drama/projects/{projectId}/quote": {
+    "requiredBody": [
+      "jobs"
+    ],
+    "body": {
+      "jobs": "array",
+      "jobs[]": "object",
+      "jobs[].planning": "object",
+      "jobs[].planning.episodeNumber": "integer",
+      "jobs[].planning.step": "string:BIBLE|SCRIPT|STORYBOARD"
+    }
+  },
+  "POST /v1/drama/sources/register": {
+    "requiredBody": [
+      "text"
+    ],
+    "body": {
+      "byteSize": "int64",
+      "filename": "string",
+      "mimeType": "string",
+      "text": "string"
+    }
+  },
+  "POST /v1/images/edits": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "model",
+      "prompt"
+    ],
+    "body": {
+      "model": "string",
+      "n": "integer",
+      "prompt": "string",
+      "resolution": "string",
+      "sourceAssetId": "string"
+    }
+  },
+  "POST /v1/images/generations": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "model",
+      "prompt"
+    ],
+    "body": {
+      "aspectRatio": "string",
+      "model": "string",
+      "n": "integer",
+      "prompt": "string",
+      "resolution": "string"
+    }
+  },
+  "POST /v1/images/outpaint": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "sourceAssetId"
+    ],
+    "body": {
+      "aspectRatio": "string",
+      "n": "integer",
+      "sourceAssetId": "string"
+    }
+  },
+  "POST /v1/images/remove-background": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId"
+    ],
+    "body": {
+      "assetId": "int64"
+    }
+  },
+  "POST /v1/jobs/{id}/cancel": {},
+  "POST /v1/open/assets/stage": {
+    "requiredBody": [
+      "byteSize",
+      "fileName",
+      "kind",
+      "mimeType"
+    ],
+    "body": {
+      "byteSize": "int64",
+      "fileName": "string",
+      "kind": "string:IMAGE|VIDEO|AUDIO",
+      "mimeType": "string"
+    }
+  },
+  "POST /v1/open/assets/stage/confirm": {
+    "requiredBody": [
+      "byteSize",
+      "kind",
+      "mimeType",
+      "storageKey"
+    ],
+    "body": {
+      "byteSize": "int64",
+      "kind": "string:IMAGE|VIDEO|AUDIO",
+      "mimeType": "string",
+      "sha256": "string",
+      "storageKey": "string",
+      "title": "string"
+    }
+  },
+  "POST /v1/open/estimate": {
+    "requiredBody": [
+      "type"
+    ],
+    "body": {
+      "aspectRatio": "string",
+      "channel": "string",
+      "durationSeconds": "integer",
+      "model": "string",
+      "type": "string"
+    }
+  },
+  "POST /v1/product-plans/jobs": {
+    "idempotencyKey": "optional",
+    "body": {
+      "outputLanguage": "string",
+      "productName": "string",
+      "referenceAssetIds": "array",
+      "referenceAssetIds[]": "int64",
+      "sellingPoints": "array",
+      "sellingPoints[]": "string"
+    }
+  },
+  "POST /v1/product-plans/{id}/generate-batch-jobs": {
+    "idempotencyKey": "required",
+    "body": {
+      "resolution": "string"
+    }
+  },
+  "POST /v1/products": {
+    "idempotencyKey": "optional",
+    "requiredBody": [
+      "name"
+    ],
+    "body": {
+      "imageAssetIds": "array",
+      "imageAssetIds[]": "int64",
+      "name": "string",
+      "sellingPoints": "array",
+      "sellingPoints[]": "string"
+    }
+  },
+  "POST /v1/products/selling-points/generate-jobs": {
+    "idempotencyKey": "optional",
+    "body": {
+      "productId": "int64"
+    }
+  },
+  "POST /v1/products/{id}/build-facts-jobs": {
+    "idempotencyKey": "optional"
+  },
+  "POST /v1/products/{id}/confirm-facts": {
+    "body": {
+      "facts": "object",
+      "facts.items": "array",
+      "facts.items[]": "object",
+      "facts.items[].claim": "string",
+      "facts.items[].source": "string",
+      "facts.summary": "string"
+    }
+  },
+  "POST /v1/remakes": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "language",
+      "settings"
+    ],
+    "body": {
+      "douyinText": "string",
+      "language": "string",
+      "productId": "int64",
+      "settings": "object",
+      "settings.aspectRatio": "string",
+      "settings.burnSubtitle": "boolean",
+      "settings.characterBindings": "array",
+      "settings.characterBindings[]": "object",
+      "settings.characterBindings[].characterId": "int64",
+      "settings.characterBindings[].sourcePersonId": "string",
+      "settings.environmentImageIds": "array",
+      "settings.environmentImageIds[]": "int64",
+      "settings.imageModel": "string",
+      "settings.noDialogue": "boolean",
+      "settings.videoChannel": "string:NORMAL|SLOW",
+      "settings.videoModel": "string",
+      "settings.videoResolution": "string",
+      "settings.voiceId": "string",
+      "sourceAssetId": "int64",
+      "targetCountry": "string",
+      "title": "string"
+    }
+  },
+  "POST /v1/remakes/managed/quote": {
+    "requiredBody": [
+      "settings"
+    ],
+    "body": {
+      "settings": "object",
+      "sourceAssetId": "int64"
+    }
+  },
+  "POST /v1/remakes/managed/{id}/jianying-draft": {
+    "body": {
+      "target": "string"
+    }
+  },
+  "POST /v1/remakes/managed/{id}/stop": {
+    "idempotencyKey": "optional"
+  },
+  "POST /v1/remakes/source-people": {
+    "requiredBody": [
+      "sourceAssetId"
+    ],
+    "body": {
+      "forceRefresh": "boolean",
+      "language": "string",
+      "sourceAssetId": "int64"
+    },
+    "response": [
+      "status",
+      "jobId"
+    ]
+  },
+  "POST /v1/remakes/{id}/analyze": {
+    "idempotencyKey": "required",
+    "body": {
+      "forceRefresh": "boolean",
+      "overwriteExistingVersions": "boolean",
+      "useErased": "boolean"
+    }
+  },
+  "POST /v1/remakes/{id}/deliver": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/remakes/{id}/erase": {
+    "idempotencyKey": "required",
+    "body": {
+      "area": "object",
+      "area.height": "number",
+      "area.width": "number",
+      "area.x": "number",
+      "area.y": "number",
+      "areas": "array",
+      "areas[]": "object",
+      "areas[].height": "number",
+      "areas[].width": "number",
+      "areas[].x": "number",
+      "areas[].y": "number",
+      "method": "string:AUTO|AUTO_AREA|CUSTOM",
+      "model": "string:STANDARD|AREA"
+    }
+  },
+  "POST /v1/remakes/{id}/prompts": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/remakes/{id}/quote": {
+    "body": {
+      "segmentIds": "array",
+      "segmentIds[]": "int64",
+      "videoChannel": "string:NORMAL|SLOW"
+    },
+    "response": [
+      "segments[].segmentId",
+      "segments[].storyboardCredits",
+      "segments[].storyboardReady"
+    ]
+  },
+  "POST /v1/remakes/{id}/script": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/remakes/{id}/segments/{segmentId}/select-version": {
+    "requiredBody": [
+      "kind",
+      "versionId"
+    ],
+    "body": {
+      "kind": "string:VIDEO|STORYBOARD",
+      "versionId": "int64"
+    }
+  },
+  "POST /v1/remakes/{id}/segments/{segmentId}/storyboard": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/remakes/{id}/segments/{segmentId}/video": {
+    "idempotencyKey": "required",
+    "body": {
+      "channel": "string:NORMAL|SLOW",
+      "durationSeconds": "integer",
+      "model": "string",
+      "prompt": "string",
+      "resolution": "string",
+      "revisionInstruction": "string"
+    }
+  },
+  "POST /v1/remakes/{id}/storyboards/batch": {
+    "idempotencyKey": "required",
+    "body": {
+      "onlyPending": "boolean",
+      "segmentIds": "array",
+      "segmentIds[]": "int64"
+    }
+  },
+  "POST /v1/videos/dub": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId",
+      "language",
+      "srt",
+      "voiceId"
+    ],
+    "body": {
+      "assetId": "int64",
+      "language": "string",
+      "preserveBackgroundAudio": "boolean",
+      "srt": "string",
+      "voiceId": "string"
+    }
+  },
+  "POST /v1/videos/dub/condense": {
+    "requiredBody": [
+      "language",
+      "srt"
+    ],
+    "body": {
+      "assetId": "int64",
+      "language": "string",
+      "srt": "string"
+    }
+  },
+  "POST /v1/videos/dub/preflight": {
+    "requiredBody": [
+      "language",
+      "srt"
+    ],
+    "body": {
+      "assetId": "int64",
+      "language": "string",
+      "srt": "string"
+    }
+  },
+  "POST /v1/videos/enhance": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId"
+    ],
+    "body": {
+      "assetId": "int64",
+      "target": "string"
+    }
+  },
+  "POST /v1/videos/erase": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId"
+    ],
+    "body": {
+      "assetId": "int64",
+      "method": "string:AUTO|AUTO_AREA|CUSTOM"
+    }
+  },
+  "POST /v1/videos/generations": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "model",
+      "prompt"
+    ],
+    "body": {
+      "aspectRatio": "string",
+      "channel": "string:NORMAL|SLOW",
+      "durationSeconds": "integer",
+      "firstFrameAssetId": "int64",
+      "model": "string",
+      "prompt": "string",
+      "resolution": "string"
+    }
+  },
+  "POST /v1/videos/reframe": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "sourceAssetId",
+      "targetAspectRatio"
+    ],
+    "body": {
+      "sourceAssetId": "int64",
+      "targetAspectRatio": "string"
+    }
+  },
+  "POST /v1/videos/translate": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId",
+      "targetLanguage"
+    ],
+    "body": {
+      "assetId": "int64",
+      "burnSubtitle": "boolean",
+      "targetLanguage": "string"
+    }
+  },
+  "POST /v1/videos/translate/tasks": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId",
+      "targetLanguage"
+    ],
+    "body": {
+      "assetId": "int64",
+      "speakerNum": "integer",
+      "targetLanguage": "string"
+    }
+  },
+  "POST /v1/videos/translate/tasks/{taskId}/resume": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/videos/translate/tasks/{taskId}/review/cancel": {},
+  "POST /v1/videos/translate/tasks/{taskId}/review/confirm": {
+    "idempotencyKey": "required"
+  },
+  "POST /v1/videos/translate/tasks/{taskId}/review/reopen": {},
+  "POST /v1/videos/trim": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "endMs",
+      "sourceAssetId",
+      "startMs"
+    ],
+    "body": {
+      "endMs": "integer",
+      "sourceAssetId": "int64",
+      "startMs": "integer"
+    }
+  },
+  "POST /v1/videos/voice-replace": {
+    "idempotencyKey": "required",
+    "requiredBody": [
+      "assetId",
+      "voiceId"
+    ],
+    "body": {
+      "assetId": "int64",
+      "provider": "string:TENCENT_MPS|MINIMAX",
+      "srcLang": "string",
+      "voiceId": "string"
+    }
+  }
+}

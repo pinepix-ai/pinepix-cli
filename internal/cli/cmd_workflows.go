@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
@@ -23,7 +22,7 @@ import (
 func (a *App) newRemakeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remake",
-		Short: "Quote, track, stop, and export managed remakes started in the Pine Pix web app",
+		Short: "Run a remake step by step (remake step), or quote, track, stop, and export managed remakes",
 	}
 
 	var (
@@ -156,7 +155,7 @@ func (a *App) newRemakeCmd() *cobra.Command {
 	)
 	exportJianyingCmd := &cobra.Command{
 		Use:   "export-jianying <remakeId>",
-		Short: "Export a managed remake timeline as a Jianying Pro / CapCut draft archive (POST /v1/remakes/managed/{id}/jianying-draft)",
+		Short: "Export a managed or step-by-step remake timeline as a Jianying Pro / CapCut draft archive (POST /v1/remakes/managed/{id}/jianying-draft)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]any{}
@@ -173,7 +172,7 @@ func (a *App) newRemakeCmd() *cobra.Command {
 	exportJianyingCmd.Flags().StringVar(&jyTitle, "title", "", "Optional Jianying draft title")
 	exportJianyingCmd.Flags().StringVar(&jyTarget, "target", "", "Optional target client (e.g. jianying, capcut)")
 
-	cmd.AddCommand(quoteCmd, listCmd, statusCmd, stopCmd, exportJianyingCmd)
+	cmd.AddCommand(quoteCmd, listCmd, statusCmd, stopCmd, exportJianyingCmd, a.newRemakeStepCmd())
 	return cmd
 }
 
@@ -960,10 +959,7 @@ func (a *App) submitIdempotentAction(
 	if err != nil {
 		return err
 	}
-	idemKey := strings.TrimSpace(a.flags.IdempotencyKey)
-	if idemKey == "" {
-		idemKey = "idem-" + uuid.NewString()
-	}
+	idemKey := a.idempotencyKey()
 	var ceiling *int64
 	if includeCeiling {
 		ceiling = a.creditCeilingPtr()
@@ -977,10 +973,7 @@ func (a *App) submitIdempotentAction(
 			"creditCeiling":  ceiling,
 			"payload":        payload,
 		}
-		if client.TaskKey != "" {
-			dry["taskKey"] = client.TaskKey
-		}
-		return a.emitSuccess(cmdPath, profile, "", dry)
+		return a.emitSuccess(cmdPath, profile, "", addTaskInfo(dry, client))
 	}
 	// A nil map stored in an interface is not nil and would be sent as a JSON null body.
 	var body any
@@ -1017,10 +1010,7 @@ func (a *App) submitAsyncAiTask(
 	if err != nil {
 		return err
 	}
-	idemKey := strings.TrimSpace(a.flags.IdempotencyKey)
-	if idemKey == "" {
-		idemKey = "idem-" + uuid.NewString()
-	}
+	idemKey := a.idempotencyKey()
 	var ceiling *int64
 	if includeCeiling {
 		ceiling = a.creditCeilingPtr()
@@ -1035,10 +1025,7 @@ func (a *App) submitAsyncAiTask(
 		if includeCeiling {
 			dry["creditCeiling"] = ceiling
 		}
-		if client.TaskKey != "" {
-			dry["taskKey"] = client.TaskKey
-		}
-		return a.emitSuccess(cmdPath, profile, "", dry)
+		return a.emitSuccess(cmdPath, profile, "", addTaskInfo(dry, client))
 	}
 	var task api.AsyncAiTask
 	meta, err := client.DoJSON(ctx, http.MethodPost, endpoint, payload, &task, &api.RequestOptions{
@@ -1053,24 +1040,22 @@ func (a *App) submitAsyncAiTask(
 			"the server accepted the task but returned no task ID; do not resubmit with a new idempotency key",
 			map[string]any{"idempotencyKey": idemKey}, meta.RequestID)
 	}
-	if noWait || task.IsTerminal() {
-		return a.emitSuccess(cmdPath, profile, meta.RequestID, map[string]any{
-			"idempotencyKey": idemKey,
-			"task":           task,
-		})
+	finalTask, reqID := &task, meta.RequestID
+	if !noWait && !task.IsTerminal() {
+		watched, watchMeta, err := a.watchAsyncAiTask(ctx, client, task.ID, pollInterval, waitTimeout)
+		if err != nil {
+			return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey})
+		}
+		finalTask = watched
+		if watchMeta != nil && watchMeta.RequestID != "" {
+			reqID = watchMeta.RequestID
+		}
 	}
-	finalTask, watchMeta, err := a.watchAsyncAiTask(ctx, client, task.ID, pollInterval, waitTimeout)
-	if err != nil {
+	data := map[string]any{"idempotencyKey": idemKey, "task": finalTask}
+	if err := taskFailure(finalTask, data, reqID); err != nil {
 		return err
 	}
-	reqID := meta.RequestID
-	if watchMeta != nil && watchMeta.RequestID != "" {
-		reqID = watchMeta.RequestID
-	}
-	return a.emitSuccess(cmdPath, profile, reqID, map[string]any{
-		"idempotencyKey": idemKey,
-		"task":           finalTask,
-	})
+	return a.emitSuccess(cmdPath, profile, reqID, data)
 }
 
 func (a *App) watchAsyncAiTask(
@@ -1089,12 +1074,23 @@ func (a *App) watchAsyncAiTask(
 	slp := a.sleeper()
 	deadline := clk.Now().Add(timeout)
 
+	const maxTransientRetries = 5
+	transientErrors := 0
+	resume := map[string]any{"taskId": taskID, "nextAction": "pinepix ai-task watch " + taskID + " --output json"}
+
 	for {
 		var task api.AsyncAiTask
 		meta, err := client.DoJSON(ctx, http.MethodGet, "/v1/ai-tasks/"+url.PathEscape(taskID), nil, &task, nil)
 		if err != nil {
-			return nil, meta, err
+			if remaining := deadline.Sub(clk.Now()); api.IsRetryablePollError(err) && transientErrors < maxTransientRetries && remaining > 0 {
+				transientErrors++
+				if slp.Sleep(ctx, min(interval*time.Duration(transientErrors), remaining)) == nil {
+					continue
+				}
+			}
+			return nil, meta, exitcode.AddDetails(err, resume)
 		}
+		transientErrors = 0
 		if task.IsTerminal() {
 			return &task, meta, nil
 		}
