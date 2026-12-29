@@ -1,8 +1,8 @@
 ---
 name: pinepix-commerce
 description: >-
-  Run Pine Pix e-commerce and social growth media pipelines via CLI: quoting,
-  tracking, and exporting viral-video remakes, fast and multi-speaker video translation with lip-sync, and
+  Run Pine Pix e-commerce and social growth media pipelines via CLI: running
+  viral-video remakes step by step, fast and multi-speaker video translation with lip-sync, and
   structured product detail page (PDP) visual planning and batch generation.
   Use when the user asks about a viral-video remake, to localize videos into
   other languages, or generate an e-commerce PDP image set.
@@ -28,21 +28,65 @@ pinepix character voices --lang en --output json
 pinepix character create --name "Luna" --main-asset <portraitAssetId> --output json
 ```
 
-## 1. Viral-Video Managed Remake (`pinepix remake`)
+## 1. Viral-Video Remake (`pinepix remake`)
 
-Managed remakes spend credits over many background steps, which a per-command credit ceiling cannot cap. The CLI therefore cannot start, resume, or assign people to a remake; the user does that on the Video Remake page of the Pine Pix web app. The CLI covers the steps around it:
+There are two kinds of remake project:
 
-1. Quote credits from a staged reference video:
+- **Step by step (`pinepix remake step`)**: every step runs from the CLI, including choosing replacement characters, and `--credit-ceiling` caps each paid step. Use this by default.
+- **Managed**: the server runs all steps and spends credits in the background, which a per-command ceiling cannot cap. The CLI can quote, track, stop, and export it, but the user must start, resume, or assign people on the Video Remake page of the Pine Pix web app.
+
+### Step by Step
+
+1. Stage the video, then pick models and find the people in it:
    ```bash
    pinepix media stage ./ref.mp4 --output json
-   pinepix remake quote --source-asset <assetId> --product-id <productId> --output json
+   pinepix remake step options --output json
+   pinepix remake step people --source-asset <assetId> --language en --output json
    ```
-2. Give the user the quote and ask them to start the remake in the web app.
-3. Find and track the project, then export it:
-   - `pinepix remake list --output json` / `pinepix remake status <remakeId> --output json`
-   - If status is `WAITING_CONTINUE`, report `pauseReason` and ask the user to continue in the web app.
-   - `pinepix remake stop <remakeId> --output json`
-   - `pinepix remake export-jianying <remakeId> --target capcut --output json`
+2. Create the project (free). Characters, product, and background images cannot be changed later, so confirm them with the user first. Add `--image-model` only if storyboards are wanted:
+   ```bash
+   pinepix remake step create --source-asset <assetId> --language en --video-model <code> --image-model <code> \
+     --product-id <productId> --character <characterId>=P1 --output json
+   ```
+   `--link "<Douyin share text>"` replaces `--source-asset`. To replace people from a link, run `create` without characters, take the asset ID from `.data.importJob`, then run `people` and create a second project from that asset.
+3. Analyze and write the script (both free). `remake step erase` is an optional paid step before `analyze` that removes burned-in subtitles:
+   ```bash
+   pinepix remake step analyze <remakeId> --output json
+   pinepix remake step script <remakeId> --output json
+   ```
+4. Show the user the segments from `pinepix remake step get <remakeId> --output json`. Fix lines with `remake step edit <remakeId> --segment <id> --voiceover "..."`, then run `remake step prompts <remakeId>` so the video prompts match.
+5. Quote the project and get the user's approval before spending:
+   ```bash
+   pinepix remake step quote <remakeId> --output json
+   ```
+6. If an image model is set, draw the storyboards. A batch returns without waiting, so watch each `submitted[].jobId` with `pinepix job watch`:
+   ```bash
+   pinepix remake step storyboard <remakeId> --credit-ceiling <storyboardCredits> --output json
+   ```
+7. Generate each segment's video, using that segment's `videoCredits` as the ceiling. Add `--no-wait` to run several at once:
+   ```bash
+   pinepix remake step video <remakeId> --segment <segmentId> --credit-ceiling <n> --output json
+   ```
+   To redo one, add `--revision "what to change"`. `--prompt` drops the default reference images, so avoid it when the product or character must stay consistent. Return to an earlier result with `remake step select-version`.
+8. When every segment has a video, join them (free) and download, or export a draft:
+   ```bash
+   pinepix remake step deliver <remakeId> --output json
+   pinepix job download <deliverJobId> --out ./remake.mp4 --output json
+   pinepix remake export-jianying <remakeId> --target capcut --output json
+   ```
+
+- `REMAKE_OVERWRITE_CONFIRM_REQUIRED` means the step would discard paid storyboards or videos. Ask the user before retrying with `--overwrite`.
+- After exit `20`, follow `nextAction`; do not submit the step again.
+- A command can exit `0` with `job.status` `FAILED`. Check it before moving on.
+
+### Managed
+
+1. Quote it, then ask the user to start it in the web app:
+   ```bash
+   pinepix remake quote --source-asset <assetId> --product-id <productId> --settings '{"videoModel":"<code>"}' --output json
+   ```
+2. Track it with `pinepix remake list --output json` / `pinepix remake status <remakeId> --output json`. If status is `WAITING_CONTINUE`, report `pauseReason` and ask the user to continue in the web app.
+3. Stop or export it with `pinepix remake stop <remakeId> --output json` / `pinepix remake export-jianying <remakeId> --target capcut --output json`.
 
 ## 2. Video Translation & Multi-Speaker Dubbing (`pinepix translate`)
 

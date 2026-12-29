@@ -1,11 +1,13 @@
 package schema
 
 func init() {
-	for k, v := range extensionRegistry {
-		if _, exists := registry[k]; exists {
-			panic("duplicate command schema key: " + k)
+	for _, extension := range []map[string]CommandSchema{extensionRegistry, remakeStepRegistry} {
+		for k, v := range extension {
+			if _, exists := registry[k]; exists {
+				panic("duplicate command schema key: " + k)
+			}
+			registry[k] = v
 		}
-		registry[k] = v
 	}
 }
 
@@ -258,14 +260,14 @@ var extensionRegistry = map[string]CommandSchema{
 	},
 	"remake export-jianying": {
 		Command:     "remake export-jianying",
-		Summary:     "Export a managed remake timeline as a Jianying Pro / CapCut draft archive.",
+		Summary:     "Export a managed or step-by-step remake timeline as a Jianying Pro / CapCut draft archive.",
 		Endpoint:    "POST /v1/remakes/managed/{id}/jianying-draft",
 		Mutates:     true,
 		Billable:    false,
 		SupportsDry: true,
 		ExitCodes:   []int{0, 1, 2, 11, 13},
 		Params: []ParamSchema{
-			{Name: "remakeId", Type: "string", Required: true, Description: "Managed remake project ID."},
+			{Name: "remakeId", Type: "string", Required: true, Description: "Remake project ID (managed or step-by-step)."},
 			{Name: "title", Type: "string", Description: "Optional draft title."},
 			{Name: "target", Type: "string", Description: "Optional target client (jianying | capcut)."},
 		},

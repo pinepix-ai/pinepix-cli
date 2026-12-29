@@ -2,7 +2,7 @@
 name: pinepix
 description: >-
   Generate images, videos, speech, video translations, and e-commerce PDP
-  visuals, and quote or track viral-video remakes via the Pine Pix CLI. Use when the user asks to create,
+  visuals, and run viral-video remakes via the Pine Pix CLI. Use when the user asks to create,
   edit, translate, or batch-render media with Pine Pix, inspect Pine Pix
   credits/models/jobs/remakes, or stage local files for Pine Pix generation.
 ---

@@ -23,7 +23,7 @@ import (
 func (a *App) newRemakeCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remake",
-		Short: "Quote, track, stop, and export managed remakes started in the Pine Pix web app",
+		Short: "Run a remake step by step (remake step), or quote, track, stop, and export managed remakes",
 	}
 
 	var (
@@ -156,7 +156,7 @@ func (a *App) newRemakeCmd() *cobra.Command {
 	)
 	exportJianyingCmd := &cobra.Command{
 		Use:   "export-jianying <remakeId>",
-		Short: "Export a managed remake timeline as a Jianying Pro / CapCut draft archive (POST /v1/remakes/managed/{id}/jianying-draft)",
+		Short: "Export a managed or step-by-step remake timeline as a Jianying Pro / CapCut draft archive (POST /v1/remakes/managed/{id}/jianying-draft)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			payload := map[string]any{}
@@ -173,7 +173,7 @@ func (a *App) newRemakeCmd() *cobra.Command {
 	exportJianyingCmd.Flags().StringVar(&jyTitle, "title", "", "Optional Jianying draft title")
 	exportJianyingCmd.Flags().StringVar(&jyTarget, "target", "", "Optional target client (e.g. jianying, capcut)")
 
-	cmd.AddCommand(quoteCmd, listCmd, statusCmd, stopCmd, exportJianyingCmd)
+	cmd.AddCommand(quoteCmd, listCmd, statusCmd, stopCmd, exportJianyingCmd, a.newRemakeStepCmd())
 	return cmd
 }
 

@@ -62,7 +62,7 @@ pinepix
 ├── task      list | billing
 ├── product   list | get | create | selling-points | build-facts | confirm-facts
 ├── character list | get | create | voices
-├── remake    quote | list | status | stop | export-jianying
+├── remake    quote | list | status | stop | export-jianying | step (options | people | create | list | get | settings | quote | erase | analyze | script | prompts | edit | storyboard | video | select-version | deliver)
 ├── translate languages | quote | run | status | download | multi (create | list | confirm | reopen | cancel | resume)
 ├── pdp       list | get | plan | generate
 ├── canvas    list | create | get | clone | sync
