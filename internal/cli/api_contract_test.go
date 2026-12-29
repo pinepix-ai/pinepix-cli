@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,6 +112,7 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 		}
 	}
 
+	var mu sync.Mutex // media stage uploads files concurrently
 	var sent []sentRequest
 	command := ""
 	var srv *httptest.Server
@@ -120,6 +122,8 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 			_, _ = w.Write([]byte("file"))
 			return
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		req := sentRequest{command: command, method: r.Method, path: r.URL.Path, hasKey: r.Header.Get("Idempotency-Key") != ""}
 		for name := range r.URL.Query() {
 			req.query = append(req.query, name)
@@ -158,7 +162,9 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 		}
 	}
 	for _, args := range commands {
+		mu.Lock()
 		command = strings.Join(args, " ")
+		mu.Unlock()
 		_ = creds.Set(config.DefaultProfileName, &auth.Credentials{
 			AuthType: auth.AuthTypeOAuth, AccessToken: "t", ExpiresAt: clk.Now().Add(24 * time.Hour),
 		})
