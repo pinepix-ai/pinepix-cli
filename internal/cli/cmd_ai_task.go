@@ -65,6 +65,9 @@ func (a *App) newAiTaskCmd() *cobra.Command {
 			if meta != nil {
 				reqID = meta.RequestID
 			}
+			if err := taskFailure(task, map[string]any{"task": task}, reqID); err != nil {
+				return err
+			}
 			return a.emitSuccess(cmd.CommandPath(), profile, reqID, task)
 		},
 	}

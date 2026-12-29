@@ -47,7 +47,7 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 - **Viral-video remake, managed**: `pinepix remake quote`, then the user starts it in the Pine Pix web app (starting, resuming, and assigning people are not available to the CLI). Track with `pinepix remake list|status --output json`.
 - **Fast / multi-speaker video translation**: `pinepix translate quote --video <vidId> --burn-subtitle --output json` -> `pinepix translate run --video <vidId> --target-lang en --burn-subtitle --no-wait --output json` (or `pinepix translate multi create|confirm|reopen|cancel|resume`). Download subtitles/audio tracks via `pinepix translate download <id> [--multi] --type subtitle|audio --out <path> --output json`.
 - **E-commerce PDP planning**: `pinepix pdp plan --product-id <prodId> --output json` (or `--product-name` + `--product-image`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json`. If `--no-wait` or exit `20` returns an `AsyncAiTask` ID, resume with `pinepix ai-task watch <taskId> --output json`.
-- **Multi-step billing attribution**: pass `--task remake:2026-12-21/u-1` (or `PINEPIX_TASK`) on each mutating command, then `pinepix task billing remake:2026-12-21/u-1 --output json`.
+- **Multi-step billing attribution**: pass `--task remake:2026-12-21/u-1` (or `PINEPIX_TASK`) on each mutating command, then `pinepix task billing remake:2026-12-21/u-1 --output json`. Add `--task-credit-budget <n>` (or `PINEPIX_TASK_CREDIT_BUDGET`) to cap the total credits of all jobs under that key.
 
 ## FlowCanvas Bidirectional Sync & Team Space
 

@@ -27,7 +27,7 @@ var extensionRegistry = map[string]CommandSchema{
 	},
 	"ai-task watch": {
 		Command:     "ai-task watch",
-		Summary:     "Poll an async AI task until terminal status or timeout (exit 20).",
+		Summary:     "Poll an async AI task until terminal status (exit 1 if it failed or was cancelled) or timeout (exit 20).",
 		Endpoint:    "GET /v1/ai-tasks/{id}",
 		Mutates:     false,
 		Billable:    false,
@@ -131,10 +131,10 @@ var extensionRegistry = map[string]CommandSchema{
 		ExitCodes:   []int{0, 1, 2, 11, 13},
 		Params: []ParamSchema{
 			{Name: "productId", Type: "string", Required: true, Description: "Product ID."},
-			{Name: "facts", Type: "json", Description: "ProductFacts JSON object."},
-			{Name: "unknowns", Type: "json", Description: "Optional ProductUnknown JSON array."},
+			{Name: "facts", Type: "json", Description: "JSON object {items:[{claim,source,confidence}],summary}; replaces the stored facts."},
+			{Name: "unknowns", Type: "json", Description: "Optional JSON array of {question,impact,generationRule}."},
 		},
-		Example: "pinepix product confirm-facts 123456 --facts '{\"brand\":\"Pine\"}' --output json",
+		Example: "pinepix product confirm-facts 123456 --facts '{\"items\":[{\"claim\":\"15% L-ascorbic acid\",\"source\":\"label\"}],\"summary\":\"Brightening serum\"}' --output json",
 	},
 	"character list": {
 		Command:     "character list",

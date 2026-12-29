@@ -22,6 +22,7 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
    - Specify `--resolution` on `image run` (default `1K`) or `video run` when quality matters.
    - Use `--no-wait` for long video/translate/drama jobs and follow up with `pinepix job watch <jobId> --output json` (or `pinepix ai-task watch <taskId> --output json` for async AI tasks like `pdp plan`/`pdp generate`/`product selling-points`).
    - For multi-step work, pass global `--task <key>` (or export `PINEPIX_TASK`) so related jobs share `X-Pinepix-Task`. Reconcile with `pinepix task list --output json` and `pinepix task billing <taskKey> --output json`.
+   - When the user approved a total for multi-step work, also pass `--task-credit-budget <n>` (or export `PINEPIX_TASK_CREDIT_BUDGET`). The server rejects any job that would take the task past it.
 6. **Verify local delivery**: download finished outputs via `pinepix job download <jobId> --out <path> [--asset-id <id>] --output json` (or `--all --out-dir <dir>` for multi-image jobs like `--count 4`) and confirm `bytesWritten > 0` before reporting completion.
 
 ## Semantic Exit Codes (Mandatory Actions)
@@ -29,9 +30,9 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 | Exit Code | Meaning | Required Next Action |
 | :---: | :--- | :--- |
 | `0` | Success | Read `.data` (use `--jq` on large payloads). |
-| `1` | Generic/unknown error | Never blindly replay a write. Query remote status with the original `jobId` or `idempotencyKey`. |
+| `1` | Failure, including a watched job or AI task that ended as `FAILED` / `CANCELLED` (`JOB_FAILED`, `JOB_CANCELLED`, `TASK_FAILED`, `TASK_CANCELLED`) | Never blindly replay a write. If `error.details.outcomeUnknown` is true, the request may have gone through: retry only with the returned `idempotencyKey`, or check the current state if none is returned. After a failed job, a new attempt needs a new key. |
 | `2` | Invalid arguments/schema | Inspect `pinepix schema <subcmd> --output json`, fix flags, and retry. |
-| `10` | **Human confirmation required** | Present `error.details` (`estimatedCredits`, `minimumCreditCeiling`, `currentAvailableCredits`, `rechargeUrl`) to the user. After explicit approval, retry with `--credit-ceiling <n>` and the exact returned `--idempotency-key` (or `--yes` for `job cancel` / `media delete`). |
+| `10` | **Human confirmation required** | Present `error.details` (`estimatedCredits`, `minimumCreditCeiling`, `currentAvailableCredits`, `rechargeUrl`) to the user. After explicit approval, retry with `--credit-ceiling <n>` and the exact returned `--idempotency-key` (or `--yes` for `job cancel` / `media delete`). For `TASK_BUDGET_EXCEEDED`, show `committedCredits`, `estimatedCredits`, and `minimumTaskCreditBudget`, and raise `--task-credit-budget` only after approval. |
 | `11` | **Authentication required** | Run `pinepix auth login` + `pinepix auth wait --device-code <code>` and resume. |
 | `13` | **Policy / balance / limit blocked** | Stop immediately and report the exact reason (recharge link, plan upgrade, or contact team admin). Do not retry. |
 | `20` | **Wait timed out** | Keep waiting with the same `jobId` (`pinepix job watch <jobId>`), `taskId` (`pinepix ai-task watch <taskId>`), or `deviceCode` (`pinepix auth wait --device-code <code>`). Never resubmit. |

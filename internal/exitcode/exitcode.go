@@ -102,6 +102,30 @@ func TimeoutError(errCode, message string, details any) *CodedError {
 	return WithDetails(Timeout, errCode, message, details, "")
 }
 
+// AddDetails returns a copy of err with the given details added; existing details win. Uncoded errors are unchanged.
+func AddDetails(err error, extra map[string]any) error {
+	var ce *CodedError
+	if !errors.As(err, &ce) {
+		return err
+	}
+	existing, isMap := ce.Details.(map[string]any)
+	if ce.Details != nil && !isMap {
+		return err
+	}
+	merged := make(map[string]any, len(existing)+len(extra))
+	for k, v := range extra {
+		merged[k] = v
+	}
+	for k, v := range existing {
+		merged[k] = v
+	}
+	updated := *ce
+	if len(merged) > 0 {
+		updated.Details = merged
+	}
+	return &updated
+}
+
 // AsCoded extracts a CodedError from err, returning a GeneralError wrapper when none is present.
 func AsCoded(err error) *CodedError {
 	if err == nil {

@@ -176,6 +176,7 @@ func TestRemakeStoryboardBatch(t *testing.T) {
 
 	for errorCode, want := range map[string]int{
 		"CREDIT_APPROVAL_REQUIRED":     exitcode.ConfirmationRequired,
+		"TASK_BUDGET_EXCEEDED":         exitcode.ConfirmationRequired,
 		"CREDIT_INSUFFICIENT":          exitcode.PolicyBlocked,
 		"API_KEY_DAILY_LIMIT_EXCEEDED": exitcode.PolicyBlocked,
 		"VALIDATION_FAILED":            exitcode.GeneralError,

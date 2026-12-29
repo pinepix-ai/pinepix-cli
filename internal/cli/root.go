@@ -32,10 +32,15 @@ func (a *App) NewRootCmd() *cobra.Command {
 			if _, err := output.ParseFormat(a.flags.Output); err != nil {
 				return err
 			}
-			if _, err := a.resolveTaskKey(); err != nil {
+			a.flags.HasTaskBudget = cmd.Flags().Changed("task-credit-budget")
+			taskKey, err := a.resolveTaskKey()
+			if err != nil {
 				return err
 			}
-			return nil
+			if a.flags.HasTaskBudget {
+				_, err = a.resolveTaskBudget(taskKey)
+			}
+			return err
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if showVersion {
@@ -56,6 +61,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 	pf.Int64Var(&a.flags.CreditCeiling, "credit-ceiling", 0, "Maximum approved credits for billable commands (X-Credit-Ceiling)")
 	pf.StringVar(&a.flags.IdempotencyKey, "idempotency-key", "", "Explicit idempotency key for safe retries and exit-10 resumption")
 	pf.StringVar(&a.flags.Task, "task", "", "Cross-job billing attribution key (X-Pinepix-Task); falls back to PINEPIX_TASK")
+	pf.Int64Var(&a.flags.TaskBudget, "task-credit-budget", 0, "Maximum total credits for all jobs under --task (X-Task-Credit-Budget); falls back to PINEPIX_TASK_CREDIT_BUDGET")
 
 	root.SetIn(a.In)
 	root.SetOut(a.Out)

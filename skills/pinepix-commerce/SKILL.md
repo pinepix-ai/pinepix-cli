@@ -21,7 +21,7 @@ pinepix product create --name "Vitamin C Glow Serum" --image <img1> --image <img
   --selling-point "15% L-ascorbic acid" --output json
 pinepix product selling-points --product-id <productId> --output json
 pinepix product build-facts <productId> --output json
-pinepix product confirm-facts <productId> --facts '{"brand":"Pine"}' --output json
+pinepix product confirm-facts <productId> --facts '{"items":[{"claim":"15% L-ascorbic acid","source":"label"}],"summary":"Brightening serum"}' --output json
 
 pinepix character list --output json
 pinepix character voices --lang en --output json
@@ -59,6 +59,7 @@ There are two kinds of remake project:
    ```bash
    pinepix remake step quote <remakeId> --output json
    ```
+   Then cap the whole remake: set `PINEPIX_TASK=remake:<remakeId>` and `PINEPIX_TASK_CREDIT_BUDGET=<approved total>` for every following command (or pass `--task` and `--task-credit-budget`).
 6. If an image model is set, draw the storyboards. A batch returns without waiting, so watch each `submitted[].jobId` with `pinepix job watch`:
    ```bash
    pinepix remake step storyboard <remakeId> --credit-ceiling <storyboardCredits> --output json
@@ -77,7 +78,7 @@ There are two kinds of remake project:
 
 - `REMAKE_OVERWRITE_CONFIRM_REQUIRED` means the step would discard paid storyboards or videos. Ask the user before retrying with `--overwrite`.
 - After exit `20`, follow `nextAction`; do not submit the step again.
-- A command can exit `0` with `job.status` `FAILED`. Check it before moving on.
+- Exit `1` with `JOB_FAILED` or `JOB_CANCELLED` means the step ended without a result. Read `error.details.job` and `error.details.project`, fix the cause, then run the step again with a new idempotency key.
 
 ### Managed
 

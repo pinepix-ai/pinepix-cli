@@ -187,7 +187,7 @@ func TestEnvelopeTraceIDAndBackendErrorCodeMapping(t *testing.T) {
 			"message": "msg for " + tc.code,
 			"traceId": "tr-" + tc.code,
 		})
-		mapped := mapHTTPError(tc.status, body, "req-local-fallback", "")
+		mapped := mapHTTPError(tc.status, body, "req-local-fallback")
 		if got := exitcode.CodeOf(mapped); got != tc.want {
 			t.Errorf("code=%s: expected exit %d, got %d (%v)", tc.code, tc.want, got, mapped)
 		}

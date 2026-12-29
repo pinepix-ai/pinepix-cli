@@ -118,6 +118,9 @@ func (a *App) newJobWatchCmd() *cobra.Command {
 			if meta != nil {
 				reqID = meta.RequestID
 			}
+			if err := jobFailure(job, map[string]any{"job": job}, reqID); err != nil {
+				return err
+			}
 			return a.emitSuccess(cmd.CommandPath(), profile, reqID, job)
 		},
 	}
@@ -360,6 +363,32 @@ func resolveDownloadFileName(jobID, assetID string, index int, serverFileName, m
 	return fmt.Sprintf("%s-%02d-%s%s", jobID, index, assetID, ext)
 }
 
+// jobFailure turns a job that ended without a result into exit 1, so scripts cannot mistake it for success.
+func jobFailure(job *api.Job, details map[string]any, requestID string) error {
+	if !job.IsTerminal() || job.Succeeded() {
+		return nil
+	}
+	details["jobId"] = job.JobID
+	return terminalFailure("JOB", "job "+job.JobID, job.Status, job.ErrorCode, job.ErrorMsg, details, requestID)
+}
+
+func taskFailure(task *api.AsyncAiTask, details map[string]any, requestID string) error {
+	if !task.IsTerminal() || task.Succeeded() {
+		return nil
+	}
+	details["taskId"] = task.ID
+	return terminalFailure("TASK", "AI task "+task.ID, task.Status, task.ErrorCode, task.ErrorMessage, details, requestID)
+}
+
+func terminalFailure(prefix, subject, status, errorCode, errorMessage string, details map[string]any, requestID string) error {
+	status = strings.ToUpper(strings.TrimSpace(status))
+	message := subject + " ended as " + status
+	if reason := strings.Trim(errorCode+": "+errorMessage, ": "); reason != "" {
+		message += " (" + reason + ")"
+	}
+	return exitcode.WithDetails(exitcode.GeneralError, prefix+"_"+status, message, details, requestID)
+}
+
 func (a *App) watchJob(
 	ctx context.Context,
 	client *api.Client,
@@ -415,7 +444,10 @@ func (a *App) watchJob(
 					},
 				)
 			}
-			return nil, meta, err
+			return nil, meta, exitcode.AddDetails(err, map[string]any{
+				"jobId":      jobID,
+				"nextAction": "pinepix job watch " + jobID + " --output json",
+			})
 		}
 		transientErrors = 0
 		if job.Status != "" {

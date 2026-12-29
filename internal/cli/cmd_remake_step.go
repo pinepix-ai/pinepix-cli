@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -241,7 +240,11 @@ func (a *App) newRemakeStepPeopleCmd() *cobra.Command {
 			}
 			jobID, _ := people["jobId"].(string)
 			if !wait.noWait && people["status"] == "RUNNING" && jobID != "" {
-				if _, _, err := a.watchJob(cmd.Context(), client, jobID, wait.interval, wait.timeout); err != nil {
+				job, _, err := a.watchJob(cmd.Context(), client, jobID, wait.interval, wait.timeout)
+				if err != nil {
+					return err
+				}
+				if err := jobFailure(job, map[string]any{"job": job}, meta.RequestID); err != nil {
 					return err
 				}
 				people = nil
@@ -249,6 +252,10 @@ func (a *App) newRemakeStepPeopleCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+			}
+			if people["status"] == "FAILED" {
+				return exitcode.WithDetails(exitcode.GeneralError, "JOB_FAILED",
+					"identifying the people in the video failed", people, meta.RequestID)
 			}
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, people)
 		},
@@ -414,26 +421,16 @@ func (a *App) createRemake(cmd *cobra.Command, payload map[string]any, wait wait
 		if !wait.noWait && !job.IsTerminal() {
 			job, _, err = a.watchJob(cmd.Context(), client, job.JobID, wait.interval, wait.timeout)
 			if err != nil {
-				return withRemakeID(err, project.ID)
+				return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey, "remakeId": project.ID})
 			}
 		}
 		data["importJob"] = job
+		if job.IsTerminal() && !job.Succeeded() {
+			data["remakeId"] = project.ID
+			return jobFailure(job, data, meta.RequestID)
+		}
 	}
 	return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, data)
-}
-
-// withRemakeID keeps the created project reachable when waiting for its import fails.
-func withRemakeID(err error, remakeID string) error {
-	var ce *exitcode.CodedError
-	if !errors.As(err, &ce) {
-		return err
-	}
-	details, _ := ce.Details.(map[string]any)
-	if details == nil {
-		details = map[string]any{}
-	}
-	details["remakeId"] = remakeID
-	return exitcode.WithDetails(ce.Code, ce.ErrCode, ce.Message, details, ce.RequestID)
 }
 
 func (a *App) idempotencyKey() string {
@@ -778,10 +775,10 @@ func (a *App) submitStoryboardBatch(cmd *cobra.Command, remakeID string, segment
 	ceiling := a.creditCeilingPtr()
 	endpoint := remakePath(remakeID, "storyboards", "batch")
 	if a.flags.DryRun {
-		return a.emitSuccess(cmd.CommandPath(), profile, "", map[string]any{
+		return a.emitSuccess(cmd.CommandPath(), profile, "", addTaskInfo(map[string]any{
 			"dryRun": true, "method": http.MethodPost, "endpoint": endpoint, "idempotencyKey": idemKey,
 			"creditCeiling": ceiling, "estimatedCredits": estimated, "payload": payload,
-		})
+		}, client))
 	}
 	if estimated > 0 && (ceiling == nil || *ceiling < estimated) {
 		return exitcode.ConfirmationError("CREDIT_APPROVAL_REQUIRED",
@@ -831,6 +828,8 @@ func (a *App) submitStoryboardBatch(cmd *cobra.Command, remakeID string, segment
 		return exitcode.PolicyError("STORYBOARD_BATCH_BLOCKED", message, data, meta.RequestID)
 	case codes["CREDIT_APPROVAL_REQUIRED"]:
 		return exitcode.ConfirmationError("CREDIT_APPROVAL_REQUIRED", message+"; a higher --credit-ceiling is needed", data, meta.RequestID)
+	case codes["TASK_BUDGET_EXCEEDED"]:
+		return exitcode.ConfirmationError("TASK_BUDGET_EXCEEDED", message+"; a higher --task-credit-budget is needed", data, meta.RequestID)
 	default:
 		return exitcode.WithDetails(exitcode.GeneralError, "STORYBOARD_BATCH_PARTIAL", message, data, meta.RequestID)
 	}

@@ -38,6 +38,14 @@ All billable `POST` commands support `--credit-ceiling <n>` (`X-Credit-Ceiling`)
 2. Show the user `error.details.estimatedCredits`, `error.details.minimumCreditCeiling`, and `error.details.currentAvailableCredits`.
 3. Once the user approves, rerun the exact command with `--credit-ceiling <approved>` and `--idempotency-key <returned-key>`.
 
+## Task Credit Budget (Exit Code 10)
+
+`--credit-ceiling` limits one request. `--task <key> --task-credit-budget <n>` limits the total of all jobs under that key: credits on hold, plus credits spent, minus refunds.
+
+1. Pass both on every command of the task, or export `PINEPIX_TASK` and `PINEPIX_TASK_CREDIT_BUDGET`. A command without the budget is not limited by it, but its cost still counts.
+2. A job that would exceed the budget is rejected with `TASK_BUDGET_EXCEEDED` before any credits are held.
+3. `TASK_BUDGET_UNSUPPORTED` (exit `1`) means the server did not confirm that it enforces budgets. Nothing was submitted.
+
 ## Multi-Profile Isolation
 
 - List profiles: `pinepix auth list --output json`

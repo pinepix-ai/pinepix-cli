@@ -523,7 +523,7 @@ var registry = map[string]CommandSchema{
 	},
 	"job watch": {
 		Command:     "job watch",
-		Summary:     "Poll an async job (with transient error retries) until terminal status or timeout (exit 20).",
+		Summary:     "Poll an async job (with transient error retries) until terminal status (exit 1 if it failed or was cancelled) or timeout (exit 20).",
 		Endpoint:    "GET /v1/jobs/{id}",
 		Mutates:     false,
 		Billable:    false,

@@ -20,10 +20,10 @@ Pine Pix 官方 **Agent-First CLI** 与开放标准 **Agent Skills** 仓库。
 - **Agent-First 通信协议**：
   - `--output json`（默认）严格分离通道：`stdout` 仅输出单行合法 JSON Envelope（`schemaVersion: "1"`），提示、链接与错误均输出至 `stderr`；
   - 内置 `--jq`（`itchyny/gojq`）过滤大 JSON，保护 Agent 上下文窗口；
-  - 支持 `--dry-run`（不落库不扣费）、`--idempotency-key`（安全重试）、`--credit-ceiling`（服务端强消费上限门禁）、全局 `--task` / `PINEPIX_TASK`（跨 job 账单归集，事后用 `task list` / `task billing` 对账）。
+  - 支持 `--dry-run`（不落库不扣费）、`--idempotency-key`（安全重试）、`--credit-ceiling`（服务端强消费上限门禁）、全局 `--task` / `PINEPIX_TASK`（跨 job 账单归集，事后用 `task list` / `task billing` 对账）、`--task-credit-budget` / `PINEPIX_TASK_CREDIT_BUDGET`（同一 `--task` 下所有任务的积分总上限，由服务端强制）。
 - **语义化退出码**：
   - `0` 成功
-  - `1` 通用/未知失败（写操作禁止盲目重放，应先按 `idempotencyKey` / `jobId` 查远端状态）
+  - `1` 通用/未知失败，或等待的任务以 `FAILED` / `CANCELLED` 结束（写操作禁止盲目重放，应先按 `idempotencyKey` / `jobId` 查远端状态）
   - `2` 参数或 Schema 校验失败（可查 `pinepix schema <subcmd>`）
   - `10` 需要人工确认（如 `CREDIT_APPROVAL_REQUIRED` 或破坏性操作）
   - `11` 需要登录或凭证失效
@@ -68,6 +68,14 @@ pinepix
 ├── canvas    list | create | get | clone | sync
 ├── drama     init | create | list | get | source-register | diff | push | shots | episode (add | delete) | quote | generate | shot | compose | export-jianying
 └── space     info | folders | assets
+```
+
+## 接口契约校验
+
+`internal/cli/testdata/api-contract.json` 只收录 CLI 实际用到的接口和字段。`TestAPIContract` 会执行 `schema` 中每条命令的示例，核对路径、必填幂等键、查询参数和请求字段。后端接口变更后，用最新的 OpenAPI 文档刷新并检查差异：
+
+```bash
+PINEPIX_OPENAPI=/path/to/openapi-browser.json go test -count=1 ./internal/cli -run TestAPIContract
 ```
 
 ## License

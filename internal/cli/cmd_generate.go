@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
@@ -42,11 +41,7 @@ func (a *App) submitBillableJobThen(
 		return err
 	}
 
-	idemKey := strings.TrimSpace(a.flags.IdempotencyKey)
-	if idemKey == "" {
-		idemKey = "idem-" + uuid.NewString()
-	}
-
+	idemKey := a.idempotencyKey()
 	if a.flags.DryRun {
 		dry := map[string]any{
 			"dryRun":         true,
@@ -55,10 +50,7 @@ func (a *App) submitBillableJobThen(
 			"creditCeiling":  a.creditCeilingPtr(),
 			"payload":        payload,
 		}
-		if client.TaskKey != "" {
-			dry["taskKey"] = client.TaskKey
-		}
-		return a.emitSuccess(cmdPath, profile, "", dry)
+		return a.emitSuccess(cmdPath, profile, "", addTaskInfo(dry, client))
 	}
 
 	var job api.Job
@@ -75,7 +67,7 @@ func (a *App) submitBillableJobThen(
 	if !noWait && job.JobID != "" && !job.IsTerminal() {
 		watched, watchMeta, err := a.watchJob(ctx, client, job.JobID, pollInterval, waitTimeout)
 		if err != nil {
-			return err
+			return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey})
 		}
 		finalJob = watched
 		if watchMeta != nil && watchMeta.RequestID != "" {
@@ -88,14 +80,18 @@ func (a *App) submitBillableJobThen(
 	}
 	if onTerminal != nil && !noWait && finalJob.IsTerminal() {
 		extra, err := onTerminal(ctx, client, finalJob)
-		if err != nil {
-			return err
+		if err != nil && finalJob.Succeeded() {
+			return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey})
 		}
 		for k, v := range extra {
 			data[k] = v
 		}
 	}
-	return a.emitSuccess(cmdPath, profile, reqID, withSubmittedModel(data, payload))
+	data = withSubmittedModel(data, payload)
+	if err := jobFailure(finalJob, data, reqID); err != nil {
+		return err
+	}
+	return a.emitSuccess(cmdPath, profile, reqID, data)
 }
 
 // withSubmittedModel reports the model that was sent, which may have been chosen by the CLI.
