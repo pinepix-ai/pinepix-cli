@@ -207,7 +207,7 @@ func (a *App) newEstimateCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "estimate",
-		Short: "Estimate exact credit cost (including --channel slow) before submitting billable jobs",
+		Short: "Estimate exact credit cost before submitting billable jobs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			trimmedType := strings.TrimSpace(taskType)
@@ -296,7 +296,7 @@ func (a *App) newEstimateCmd() *cobra.Command {
 
 	cmd.Flags().StringVar(&taskType, "type", "", "Task type: image | video | remove-background | dub | translate")
 	cmd.Flags().StringVar(&model, "model", "", "Optional target model key")
-	cmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard | slow (maps to NORMAL | SLOW)")
+	cmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard (both map to NORMAL)")
 	cmd.Flags().StringVar(&resolution, "resolution", "", "Optional target resolution (e.g. 1K, 2K, 720p, 1080p)")
 	cmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "", "Optional aspect ratio (e.g. 1:1, 9:16, 16:9)")
 	cmd.Flags().IntVar(&durationSec, "duration", 0, "Optional video duration in seconds (durationSeconds)")
@@ -315,8 +315,8 @@ func normalizeChannel(raw string) (string, error) {
 	case "normal", "standard":
 		return "NORMAL", nil
 	case "slow":
-		return "SLOW", nil
+		return "", exitcode.InvalidArg("the slow video channel is not available in the CLI; use --channel normal")
 	default:
-		return "", exitcode.InvalidArg("--channel must be normal, standard, or slow")
+		return "", exitcode.InvalidArg("--channel must be normal or standard")
 	}
 }

@@ -361,7 +361,7 @@ func (a *App) newVideoCmd() *cobra.Command {
 	)
 	runCmd := &cobra.Command{
 		Use:   "run",
-		Short: "Submit a video generation job (supports --channel slow for discounted batch work)",
+		Short: "Submit a video generation job (text-to-video, first/last frames, or reference media)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(prompt) == "" {
@@ -428,7 +428,7 @@ func (a *App) newVideoCmd() *cobra.Command {
 	runCmd.Flags().IntVar(&durationSec, "duration", 5, "Video duration in seconds (maps to durationSeconds)")
 	runCmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "9:16", "Aspect ratio (e.g. 9:16, 16:9)")
 	runCmd.Flags().StringVar(&resolution, "resolution", "", "Optional output resolution (e.g. 720p, 1080p)")
-	runCmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard | slow (maps to NORMAL | SLOW)")
+	runCmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard (both map to NORMAL)")
 	runCmd.Flags().StringVar(&firstFrame, "first-frame", "", "Staged first-frame image asset ID (maps to firstFrameAssetId)")
 	runCmd.Flags().StringVar(&lastFrame, "last-frame", "", "Staged last-frame image asset ID (maps to lastFrameAssetId)")
 	runCmd.Flags().StringSliceVar(&refs, "ref", nil, "Staged reference image asset IDs (maps to referenceImages[{assetId}])")

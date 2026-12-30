@@ -67,18 +67,18 @@ var responseFields = map[string][]string{
 // Cases the documented examples do not reach.
 var contractCommands = [][]string{
 	{"remake", "step", "create", "--link", "x", "--title", "t", "--country", "US", "--language", "en", "--video-model", "v",
-		"--resolution", "720p", "--aspect-ratio", "9:16", "--image-model", "i", "--channel", "slow", "--voice-id", "a",
+		"--resolution", "720p", "--aspect-ratio", "9:16", "--image-model", "i", "--channel", "normal", "--voice-id", "a",
 		"--burn-subtitle", "--no-dialogue", "--character", "1=P1", "--environment", "2"},
 	{"remake", "step", "people", "--source-asset", "1", "--language", "en", "--refresh"},
 	{"remake", "step", "settings", "7", "--video-model", "v", "--clear-image-model"},
-	{"remake", "step", "quote", "7", "--segment", "1", "--channel", "slow"},
+	{"remake", "step", "quote", "7", "--segment", "1", "--channel", "normal"},
 	{"remake", "step", "erase", "7", "--method", "auto_area", "--model", "area", "--area", `{"x":0,"y":0,"width":1,"height":1}`},
 	{"remake", "step", "erase", "7", "--method", "custom", "--areas", `[{"x":0,"y":0,"width":1,"height":1}]`},
 	{"remake", "step", "analyze", "7", "--use-erased", "--refresh", "--overwrite"},
 	{"remake", "step", "storyboard", "7", "--segment", "1"},
 	{"remake", "step", "storyboard", "7", "--segment", "1,2", "--credit-ceiling", "9"},
 	{"remake", "step", "video", "7", "--segment", "1", "--model", "m", "--prompt", "p", "--duration", "5",
-		"--resolution", "720p", "--channel", "slow", "--revision", "r"},
+		"--resolution", "720p", "--channel", "normal", "--revision", "r"},
 }
 
 var contractPlaceholder = regexp.MustCompile(`<[^>]+>`)

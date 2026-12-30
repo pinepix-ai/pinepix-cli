@@ -70,13 +70,30 @@ func newSequenceApp(t *testing.T, routes map[string][]any) (func(args ...string)
 
 func jobData(id, status string) map[string]any { return map[string]any{"id": id, "status": status} }
 
+func TestSlowChannelIsRejectedBeforeAnyRequest(t *testing.T) {
+	for _, args := range [][]string{
+		{"video", "run", "--prompt", "p", "--channel", "slow", "--no-wait"},
+		{"estimate", "--type", "video", "--channel", "SLOW"},
+		{"estimate", "--type", "video", "--inputs", `{"channel":"slow"}`},
+		{"remake", "step", "create", "--link", "x", "--language", "en", "--video-model", "v", "--channel", "slow"},
+		{"remake", "step", "settings", "7", "--channel", "slow"},
+		{"remake", "step", "quote", "7", "--channel", "slow"},
+		{"remake", "step", "video", "7", "--segment", "1", "--channel", "slow"},
+	} {
+		run, requests := newSequenceApp(t, map[string][]any{})
+		if code, data := run(args...); code != exitcode.InvalidArgs || len(*requests) != 0 {
+			t.Fatalf("%v: code=%d requests=%d data=%v", args, code, len(*requests), data)
+		}
+	}
+}
+
 func TestRemakeStepCreateSendsCharactersAndWaitsForImport(t *testing.T) {
 	run, requests := newSequenceApp(t, map[string][]any{
 		"POST /v1/remakes": {map[string]any{"id": "7", "status": "DRAFT", "importJob": jobData("i1", "PENDING")}},
 		"GET /v1/jobs/i1":  {jobData("i1", "RUNNING"), jobData("i1", "SUCCEEDED")},
 	})
 	code, data := run("remake", "step", "create", "--link", "https://v.douyin.com/x", "--language", "en",
-		"--video-model", "vid", "--image-model", "img", "--channel", "slow", "--product-id", "3",
+		"--video-model", "vid", "--image-model", "img", "--channel", "normal", "--product-id", "3",
 		"--character", "11=p1", "--character", "12", "--environment", "21,22")
 	if code != exitcode.OK || data["importJob"].(map[string]any)["status"] != "SUCCEEDED" {
 		t.Fatalf("code=%d data=%v", code, data)
@@ -84,7 +101,7 @@ func TestRemakeStepCreateSendsCharactersAndWaitsForImport(t *testing.T) {
 	got, _ := json.Marshal((*requests)[0].body)
 	want := `{"douyinText":"https://v.douyin.com/x","language":"en","productId":"3","settings":{` +
 		`"characterBindings":[{"characterId":"11","sourcePersonId":"P1"},{"characterId":"12"}],` +
-		`"environmentImageIds":["21","22"],"imageModel":"img","videoChannel":"SLOW","videoModel":"vid"}}`
+		`"environmentImageIds":["21","22"],"imageModel":"img","videoChannel":"NORMAL","videoModel":"vid"}}`
 	if string(got) != want {
 		t.Fatalf("unexpected body\n got %s\nwant %s", got, want)
 	}

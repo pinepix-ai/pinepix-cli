@@ -263,7 +263,7 @@ func TestCreditCeilingHITLAndJobWatchDownload(t *testing.T) {
 	code := app.Execute(context.Background(), []string{
 		"video", "run",
 		"--prompt", "cinematic bottle shot",
-		"--channel", "slow",
+		"--channel", "normal",
 		"--no-wait",
 	})
 	if code != exitcode.ConfirmationRequired {
@@ -281,7 +281,7 @@ func TestCreditCeilingHITLAndJobWatchDownload(t *testing.T) {
 	code = app.Execute(context.Background(), []string{
 		"video", "run",
 		"--prompt", "cinematic bottle shot",
-		"--channel", "slow",
+		"--channel", "normal",
 		"--credit-ceiling", "80",
 		"--idempotency-key", idemKey,
 		"--no-wait",
@@ -524,16 +524,16 @@ func TestPhase1ServerContractAlignment(t *testing.T) {
 		t.Fatalf("unexpected team ledger query: %q", qTeam)
 	}
 
-	// 3. estimate merges --inputs with top-level flags and maps normal/standard -> NORMAL, slow -> SLOW
+	// 3. estimate merges --inputs with top-level flags and maps normal/standard -> NORMAL
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{
-		"estimate", "--type", "video", "--model", "seedance-2.0", "--channel", "slow",
+		"estimate", "--type", "video", "--model", "seedance-2.0", "--channel", "normal",
 		"--resolution", "1080p", "--inputs", `{"duration":5,"aspectRatio":"9:16","count":2}`,
 	}); code != exitcode.OK {
 		t.Fatalf("estimate failed: code=%d out=%s", code, out.String())
 	}
 	est := recorded["estimate"]
-	if est["type"] != "video" || est["model"] != "seedance-2.0" || est["channel"] != "SLOW" ||
+	if est["type"] != "video" || est["model"] != "seedance-2.0" || est["channel"] != "NORMAL" ||
 		est["resolution"] != "1080p" || est["aspectRatio"] != "9:16" ||
 		est["durationSeconds"].(float64) != 5 || est["count"].(float64) != 2 {
 		t.Fatalf("unexpected estimate payload: %+v", est)
@@ -599,17 +599,17 @@ func TestPhase1ServerContractAlignment(t *testing.T) {
 		t.Fatalf("unexpected remove-bg payload: %+v", recorded["image_rmbg"])
 	}
 
-	// 5. video run exact DTO keys + channel normalization (standard/normal -> NORMAL, slow -> SLOW) + resolution
+	// 5. video run exact DTO keys + channel normalization (standard/normal -> NORMAL) + resolution
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{
 		"video", "run", "--model", "seedance-2.0", "--prompt", "orbit shot",
 		"--duration", "10", "--aspect-ratio", "16:9", "--resolution", "1080p",
-		"--channel", "slow", "--first-frame", "ff-1", "--last-frame", "lf-2", "--no-wait",
+		"--channel", "normal", "--first-frame", "ff-1", "--last-frame", "lf-2", "--no-wait",
 	}); code != exitcode.OK {
 		t.Fatalf("video run failed: code=%d out=%s", code, out.String())
 	}
 	vid := recorded["video_gen"]
-	if vid["durationSeconds"].(float64) != 10 || vid["channel"] != "SLOW" || vid["resolution"] != "1080p" ||
+	if vid["durationSeconds"].(float64) != 10 || vid["channel"] != "NORMAL" || vid["resolution"] != "1080p" ||
 		vid["firstFrameAssetId"] != "ff-1" || vid["lastFrameAssetId"] != "lf-2" {
 		t.Fatalf("unexpected video run payload: %+v", vid)
 	}

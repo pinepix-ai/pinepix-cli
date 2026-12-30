@@ -6,14 +6,13 @@
 # 1. Two-step stage local reference files (stage -> presigned PUT -> confirm -> real assetId)
 pinepix media stage ./product.png ./style-ref.jpg --output json --jq '.data.staged[].assetId'
 
-# 2. Estimate (compare normal vs slow channel; --channel standard aliases normal)
-pinepix estimate --type video --model seedance-2.0 --channel slow --resolution 1080p --duration 5 --aspect-ratio 9:16 --output json
+# 2. Estimate
+pinepix estimate --type video --model seedance-2.0 --resolution 1080p --duration 5 --aspect-ratio 9:16 --output json
 
 # 3. Submit without blocking long shell timeouts
 pinepix video run \
   --prompt "Smooth macro orbit around amber glass bottle under warm studio rim light" \
   --resolution 1080p \
-  --channel slow \
   --first-frame 190000000000000001 \
   --credit-ceiling 80 \
   --no-wait \
@@ -32,7 +31,7 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 - **Model selection**: `image run`, `image edit`, and `video run` use a server-provided default when `--model` is omitted and report it as `.data.model`. Pass `--model <key>` (from `pinepix model list`) when the user picked one or you already ran `pinepix estimate` for it.
 - **Image generation**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --count 2 --ref <assetId> --output json`
 - **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
-- **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --channel slow --output json`
+- **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --output json`
 - **Video post-processing**: `pinepix video erase --video <id> --method AUTO --no-wait --output json`, `pinepix video enhance --video <id> --target 1080p --no-wait --output json`, `pinepix video trim --video <id> --start-ms 1000 --end-ms 6000 --output json`, `pinepix video reframe --video <id> --aspect-ratio 9:16 --no-wait --output json`
 - **Text to speech (no video needed)**: pick a voice and model with `pinepix voice tts-catalog --output json`, quote with `pinepix voice tts-quote --text-file ./script.txt --voice-id <id> --output json`, then run `pinepix voice tts --text-file ./script.txt --voice-id <id> --language en --output json`. If the quote returns `performanceTagsStripped: true`, tags such as `[laughs]` are ignored by that model.
 - **Reference audio roles**: tag what each audio is for with `pinepix video run --prompt "..." --ref-audio <assetId>=BGM --output json` (`VOICE_CLONE`, `VOCAL`, `BGM`, `SFX`).
