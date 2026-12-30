@@ -12,7 +12,6 @@ type BriefingResponse struct {
 	RecommendedCLI  string            `json:"recommendedCliVersion,omitempty"`
 	UpgradeHint     string            `json:"upgradeHint,omitempty"`
 	DefaultModels   map[string]string `json:"defaultModels,omitempty"`
-	SlowChannel     *SlowChannelInfo  `json:"slowChannel,omitempty"`
 	Announcements   []string          `json:"announcements,omitempty"`
 	ServerTimestamp string            `json:"serverTimestamp,omitempty"`
 }
@@ -28,12 +27,6 @@ type ModelCapability struct {
 		MaskEdit           bool `json:"maskEdit"`
 		MaxReferenceImages int  `json:"maxReferenceImages"`
 	} `json:"limits"`
-}
-
-type SlowChannelInfo struct {
-	Enabled         bool   `json:"enabled"`
-	DiscountSummary string `json:"discountSummary,omitempty"`
-	RecommendedFor  string `json:"recommendedFor,omitempty"`
 }
 
 // UserProfile aligns with GET /v1/me.
@@ -218,7 +211,6 @@ type EstimateResponse struct {
 	EstimatedCredits        int64  `json:"estimatedCredits"`
 	CurrentAvailableCredits int64  `json:"currentAvailableCredits"`
 	MinimumCreditCeiling    int64  `json:"minimumCreditCeiling,omitempty"`
-	SlowChannelCredits      *int64 `json:"slowChannelCredits,omitempty"`
 	RechargeURL             string `json:"rechargeUrl,omitempty"`
 	ConfirmationRequired    bool   `json:"confirmationRequired,omitempty"`
 }

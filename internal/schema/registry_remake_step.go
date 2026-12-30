@@ -20,7 +20,7 @@ func remakeSettingParams(videoModelRequired bool) []ParamSchema {
 		{Name: "resolution", Type: "string", Description: "Video resolution (e.g. 720p)."},
 		{Name: "aspect-ratio", Type: "string", Description: "Aspect ratio (server default 9:16)."},
 		{Name: "image-model", Type: "string", Description: "Storyboard image model code; storyboards are unavailable without it."},
-		{Name: "channel", Type: "string", Enum: []string{"normal", "slow"}, Description: "Video channel."},
+		{Name: "channel", Type: "string", Enum: []string{"normal"}, Description: "Video channel."},
 		{Name: "voice-id", Type: "string", Description: "Voice ID for the whole video; cannot be combined with no-dialogue."},
 		{Name: "burn-subtitle", Type: "boolean", Default: false, Description: "Burn voiceover subtitles into the final video."},
 		{Name: "no-dialogue", Type: "boolean", Default: false, Description: "Produce a video without voiceover."},
@@ -105,7 +105,7 @@ var remakeStepRegistry = map[string]CommandSchema{
 		Params: params([]ParamSchema{remakeIDParam}, remakeSettingParams(false), []ParamSchema{
 			{Name: "clear-image-model", Type: "boolean", Default: false, Description: "Stop using storyboards."},
 		}),
-		Example: "pinepix remake step settings 123456 --channel slow --output json",
+		Example: "pinepix remake step settings 123456 --channel normal --output json",
 	},
 	"remake step quote": {
 		Command:   "remake step quote",
@@ -114,7 +114,7 @@ var remakeStepRegistry = map[string]CommandSchema{
 		ExitCodes: []int{0, 1, 2, 11, 13},
 		Params: []ParamSchema{
 			remakeIDParam, segmentsParam,
-			{Name: "channel", Type: "string", Enum: []string{"normal", "slow"}, Description: "Quote for this video channel."},
+			{Name: "channel", Type: "string", Enum: []string{"normal"}, Description: "Quote for this video channel."},
 		},
 		Example: "pinepix remake step quote 123456 --output json",
 	},
@@ -220,7 +220,7 @@ var remakeStepRegistry = map[string]CommandSchema{
 			{Name: "prompt", Type: "string", Description: "Custom prompt; replaces the default prompt and all default reference media."},
 			{Name: "duration", Type: "integer", Description: "Duration in seconds for this run (1-60)."},
 			{Name: "resolution", Type: "string", Description: "Resolution for this run."},
-			{Name: "channel", Type: "string", Enum: []string{"normal", "slow"}, Description: "Video channel for this run."},
+			{Name: "channel", Type: "string", Enum: []string{"normal"}, Description: "Video channel for this run; pass normal to override a project set to slow on the web."},
 			{Name: "revision", Type: "string", Description: "What to change compared with the last version."},
 			{Name: "keep-current", Type: "boolean", Default: false, Description: "Save the result as another version without selecting it."},
 		}, remakeWaitParams("30m")),

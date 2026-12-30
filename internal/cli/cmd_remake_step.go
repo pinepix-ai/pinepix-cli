@@ -301,7 +301,7 @@ func (f *remakeSettingFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.resolution, "resolution", "", "Video resolution (e.g. 720p)")
 	cmd.Flags().StringVar(&f.aspectRatio, "aspect-ratio", "", "Aspect ratio (server default 9:16)")
 	cmd.Flags().StringVar(&f.imageModel, "image-model", "", "Storyboard image model code; storyboards are unavailable without it")
-	cmd.Flags().StringVar(&f.channel, "channel", "", "Video channel: normal | slow")
+	cmd.Flags().StringVar(&f.channel, "channel", "", "Video channel: normal")
 	cmd.Flags().StringVar(&f.voiceID, "voice-id", "", "Voice ID for the whole video (see character voices)")
 	cmd.Flags().BoolVar(&f.burnSubtitle, "burn-subtitle", false, "Burn voiceover subtitles into the final video")
 	cmd.Flags().BoolVar(&f.noDialogue, "no-dialogue", false, "Produce a video without voiceover")
@@ -530,7 +530,7 @@ func (a *App) newRemakeStepQuoteCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringSliceVar(&segments, "segment", nil, "Segment IDs (default: all)")
-	cmd.Flags().StringVar(&channel, "channel", "", "Quote for this video channel: normal | slow")
+	cmd.Flags().StringVar(&channel, "channel", "", "Quote for this video channel: normal")
 	return cmd
 }
 
@@ -892,7 +892,7 @@ func (a *App) newRemakeStepVideoCmd() *cobra.Command {
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Custom prompt; replaces the default prompt and all default reference media")
 	cmd.Flags().IntVar(&duration, "duration", 0, "Duration in seconds for this run (1-60)")
 	cmd.Flags().StringVar(&resolution, "resolution", "", "Resolution for this run")
-	cmd.Flags().StringVar(&channel, "channel", "", "Video channel for this run: normal | slow")
+	cmd.Flags().StringVar(&channel, "channel", "", "Video channel for this run: normal (overrides a project set to slow on the web)")
 	cmd.Flags().StringVar(&revision, "revision", "", "What to change compared with the last version")
 	cmd.Flags().BoolVar(&keep, "keep-current", false, "Save the result as another version without selecting it")
 	wait.register(cmd, 30*time.Minute)

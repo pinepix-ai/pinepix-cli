@@ -38,7 +38,7 @@ var registry = map[string]CommandSchema{
 	},
 	"briefing": {
 		Command:     "briefing",
-		Summary:     "Fetch runtime briefing: default models, slow-channel discounts, announcements, and CLI upgrade hints.",
+		Summary:     "Fetch runtime briefing: default models, announcements, and CLI upgrade hints.",
 		Endpoint:    "GET /v1/open/briefing",
 		Mutates:     false,
 		Billable:    false,
@@ -237,7 +237,7 @@ var registry = map[string]CommandSchema{
 	},
 	"estimate": {
 		Command:     "estimate",
-		Summary:     "Compute exact credit estimate (including slow-channel pricing) and current balance before submitting billable work.",
+		Summary:     "Compute exact credit estimate and current balance before submitting billable work.",
 		Endpoint:    "POST /v1/open/estimate",
 		Mutates:     false,
 		Billable:    false,
@@ -246,7 +246,7 @@ var registry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "type", Type: "string", Required: true, Enum: []string{"image", "video", "remove-background", "dub", "translate"}, Description: "Task category."},
 			{Name: "model", Type: "string", Description: "Optional model key."},
-			{Name: "channel", Type: "string", Enum: []string{"normal", "standard", "slow"}, Default: "normal", Description: "Execution channel (normal/standard map to NORMAL; slow maps to SLOW)."},
+			{Name: "channel", Type: "string", Enum: []string{"normal", "standard"}, Default: "normal", Description: "Execution channel (both map to NORMAL)."},
 			{Name: "resolution", Type: "string", Description: "Optional target resolution (e.g. 1K, 2K, 720p, 1080p)."},
 			{Name: "aspect-ratio", Type: "string", Description: "Optional aspect ratio (e.g. 1:1, 9:16, 16:9)."},
 			{Name: "duration", Type: "integer", Description: "Optional video duration in seconds (mapped to durationSeconds)."},
@@ -256,7 +256,7 @@ var registry = map[string]CommandSchema{
 			{Name: "lip-sync", Type: "boolean", Description: "Enable lip-sync when estimating translate."},
 			{Name: "inputs", Type: "json", Description: "Optional JSON object merged into top-level estimate fields."},
 		},
-		Example: "pinepix estimate --type video --model seedance-2.0 --channel slow --duration 5 --aspect-ratio 9:16 --output json",
+		Example: "pinepix estimate --type video --model seedance-2.0 --duration 5 --aspect-ratio 9:16 --output json",
 	},
 	"image run": {
 		Command:     "image run",
@@ -345,7 +345,7 @@ var registry = map[string]CommandSchema{
 	},
 	"video run": {
 		Command:     "video run",
-		Summary:     "Submit a video generation job (supports --channel slow, --resolution, first/last frames, reference images/videos/audios, and credit ceiling HITL).",
+		Summary:     "Submit a video generation job (supports --resolution, first/last frames, reference images/videos/audios, and credit ceiling HITL).",
 		Endpoint:    "POST /v1/videos/generations",
 		Mutates:     true,
 		Billable:    true,
@@ -357,7 +357,7 @@ var registry = map[string]CommandSchema{
 			{Name: "duration", Type: "integer", Default: 5, Description: "Duration in seconds (mapped to durationSeconds)."},
 			{Name: "aspect-ratio", Type: "string", Default: "9:16", Description: "Aspect ratio (e.g. 9:16, 16:9)."},
 			{Name: "resolution", Type: "string", Description: "Optional output resolution (e.g. 720p, 1080p)."},
-			{Name: "channel", Type: "string", Enum: []string{"normal", "standard", "slow"}, Default: "normal", Description: "Execution channel (normal/standard -> NORMAL; slow -> SLOW)."},
+			{Name: "channel", Type: "string", Enum: []string{"normal", "standard"}, Default: "normal", Description: "Execution channel (both map to NORMAL)."},
 			{Name: "first-frame", Type: "string", Description: "Staged first-frame image asset ID (mapped to firstFrameAssetId)."},
 			{Name: "last-frame", Type: "string", Description: "Staged last-frame image asset ID (mapped to lastFrameAssetId)."},
 			{Name: "ref", Type: "string[]", Description: "Staged reference image asset IDs (mapped to referenceImages[{assetId}])."},
@@ -368,7 +368,7 @@ var registry = map[string]CommandSchema{
 			{Name: "timeout", Type: "duration", Default: "10m", Description: "Wait timeout when not using --no-wait."},
 			{Name: "interval", Type: "duration", Default: "3s", Description: "Polling interval."},
 		},
-		Example: "pinepix video run --prompt \"cinematic pan\" --resolution 1080p --channel slow --first-frame 123456789 --no-wait --output json",
+		Example: "pinepix video run --prompt \"cinematic pan\" --resolution 1080p --first-frame 123456789 --no-wait --output json",
 	},
 	"voice list": {
 		Command:     "voice list",
