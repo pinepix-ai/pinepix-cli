@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -24,6 +25,32 @@ func (a *App) submitBillableJob(
 	pollInterval, waitTimeout time.Duration,
 ) error {
 	return a.submitBillableJobThen(ctx, cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, nil)
+}
+
+func (a *App) submitBillableJobWithDownload(
+	ctx context.Context,
+	cmdPath, endpoint string,
+	payload map[string]any,
+	noWait bool,
+	pollInterval, waitTimeout time.Duration,
+	dl jobDownloadTarget,
+) error {
+	dl = dl.normalized()
+	if err := dl.validate(noWait); err != nil {
+		return err
+	}
+	err := a.submitBillableJobThen(ctx, cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, dl.onTerminal())
+	if err != nil && dl.isSet() && exitcode.CodeOf(err) == exitcode.Timeout {
+		var ce *exitcode.CodedError
+		if errors.As(err, &ce) {
+			if details, ok := ce.Details.(map[string]any); ok {
+				if jobID, ok := details["jobId"].(string); ok && strings.TrimSpace(jobID) != "" {
+					return setErrorDetail(err, "nextAction", dl.watchHint(strings.TrimSpace(jobID)))
+				}
+			}
+		}
+	}
+	return err
 }
 
 // submitBillableJobThen is submitBillableJob with an optional step that runs once the job is terminal.
@@ -129,6 +156,8 @@ func (a *App) newImageRunCmd() *cobra.Command {
 		noWait      bool
 		timeout     time.Duration
 		interval    time.Duration
+		outPath     string
+		outDir      string
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
@@ -140,6 +169,10 @@ func (a *App) newImageRunCmd() *cobra.Command {
 			}
 			if count <= 0 {
 				return exitcode.InvalidArg("--count must be >= 1")
+			}
+			dl := jobDownloadTarget{outPath: outPath, outDir: outDir}
+			if err := dl.validate(noWait); err != nil {
+				return err
 			}
 			payload := map[string]any{
 				"prompt":      prompt,
@@ -161,7 +194,7 @@ func (a *App) newImageRunCmd() *cobra.Command {
 			if err := a.applyDefaultModel(cmd.Context(), payload, "image"); err != nil {
 				return err
 			}
-			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/images/generations", payload, noWait, interval, timeout)
+			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/images/generations", payload, noWait, interval, timeout, dl)
 		},
 	}
 
@@ -175,6 +208,8 @@ func (a *App) newImageRunCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId without polling")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration before exiting with code 20")
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval when waiting")
+	cmd.Flags().StringVar(&outPath, "out", "", "Download the generated image directly to this local file path upon completion")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "Download all generated images into this local directory upon completion")
 	return cmd
 }
 
@@ -192,6 +227,8 @@ func (a *App) newImageEditCmd() *cobra.Command {
 		noWait      bool
 		timeout     time.Duration
 		interval    time.Duration
+		outPath     string
+		outDir      string
 	)
 	cmd := &cobra.Command{
 		Use:   "edit",
@@ -203,6 +240,10 @@ func (a *App) newImageEditCmd() *cobra.Command {
 			}
 			if count <= 0 {
 				return exitcode.InvalidArg("--count must be >= 1")
+			}
+			dl := jobDownloadTarget{outPath: outPath, outDir: outDir}
+			if err := dl.validate(noWait); err != nil {
+				return err
 			}
 			payload := map[string]any{
 				"sourceAssetId": source,
@@ -230,7 +271,7 @@ func (a *App) newImageEditCmd() *cobra.Command {
 			if err := a.applyDefaultEditModel(cmd.Context(), payload); err != nil {
 				return err
 			}
-			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/images/edits", payload, noWait, interval, timeout)
+			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/images/edits", payload, noWait, interval, timeout, dl)
 		},
 	}
 	cmd.Flags().StringVar(&source, "source", "", "Staged source image asset ID (maps to sourceAssetId)")
@@ -245,6 +286,8 @@ func (a *App) newImageEditCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration")
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval")
+	cmd.Flags().StringVar(&outPath, "out", "", "Download the edited image directly to this local file path upon completion")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "Download all edited images into this local directory upon completion")
 	return cmd
 }
 
@@ -261,6 +304,8 @@ func (a *App) newImageOutpaintCmd() *cobra.Command {
 		noWait      bool
 		timeout     time.Duration
 		interval    time.Duration
+		outPath     string
+		outDir      string
 	)
 	cmd := &cobra.Command{
 		Use:   "outpaint",
@@ -272,6 +317,10 @@ func (a *App) newImageOutpaintCmd() *cobra.Command {
 			}
 			if count <= 0 {
 				return exitcode.InvalidArg("--count must be >= 1")
+			}
+			dl := jobDownloadTarget{outPath: outPath, outDir: outDir}
+			if err := dl.validate(noWait); err != nil {
+				return err
 			}
 			payload := map[string]any{
 				"sourceAssetId": source,
@@ -293,7 +342,7 @@ func (a *App) newImageOutpaintCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
-			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/images/outpaint", payload, noWait, interval, timeout)
+			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/images/outpaint", payload, noWait, interval, timeout, dl)
 		},
 	}
 	cmd.Flags().StringVar(&source, "source", "", "Staged source image asset ID (maps to sourceAssetId)")
@@ -307,6 +356,8 @@ func (a *App) newImageOutpaintCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration")
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval")
+	cmd.Flags().StringVar(&outPath, "out", "", "Download the outpainted image directly to this local file path upon completion")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "Download all outpainted images into this local directory upon completion")
 	return cmd
 }
 
@@ -316,6 +367,7 @@ func (a *App) newImageRemoveBgCmd() *cobra.Command {
 		noWait   bool
 		timeout  time.Duration
 		interval time.Duration
+		outPath  string
 	)
 	cmd := &cobra.Command{
 		Use:   "remove-bg",
@@ -325,14 +377,19 @@ func (a *App) newImageRemoveBgCmd() *cobra.Command {
 			if strings.TrimSpace(source) == "" {
 				return exitcode.InvalidArg("--source is required")
 			}
+			dl := jobDownloadTarget{outPath: outPath}
+			if err := dl.validate(noWait); err != nil {
+				return err
+			}
 			payload := map[string]any{"assetId": source}
-			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/images/remove-background", payload, noWait, interval, timeout)
+			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/images/remove-background", payload, noWait, interval, timeout, dl)
 		},
 	}
 	cmd.Flags().StringVar(&source, "source", "", "Staged source image asset ID (maps to assetId)")
 	cmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Minute, "Maximum wait duration")
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval")
+	cmd.Flags().StringVar(&outPath, "out", "", "Download the output image directly to this local file path upon completion")
 	return cmd
 }
 
@@ -358,6 +415,7 @@ func (a *App) newVideoCmd() *cobra.Command {
 		noWait      bool
 		timeout     time.Duration
 		interval    time.Duration
+		outPath     string
 	)
 	runCmd := &cobra.Command{
 		Use:   "run",
@@ -373,6 +431,10 @@ func (a *App) newVideoCmd() *cobra.Command {
 			}
 			if durationSec <= 0 {
 				return exitcode.InvalidArg("--duration must be > 0")
+			}
+			dl := jobDownloadTarget{outPath: outPath}
+			if err := dl.validate(noWait); err != nil {
+				return err
 			}
 
 			payload := map[string]any{
@@ -419,7 +481,7 @@ func (a *App) newVideoCmd() *cobra.Command {
 			if err := a.applyDefaultModel(cmd.Context(), payload, "video"); err != nil {
 				return err
 			}
-			return a.submitBillableJob(cmd.Context(), cmd.CommandPath(), "/v1/videos/generations", payload, noWait, interval, timeout)
+			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/videos/generations", payload, noWait, interval, timeout, dl)
 		},
 	}
 
@@ -438,6 +500,7 @@ func (a *App) newVideoCmd() *cobra.Command {
 	runCmd.Flags().BoolVar(&noWait, "no-wait", false, "Return immediately with jobId without polling")
 	runCmd.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "Maximum wait duration before exiting with code 20")
 	runCmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "Polling interval when waiting")
+	runCmd.Flags().StringVar(&outPath, "out", "", "Download the generated video directly to this local file path upon completion")
 
 	cmd.AddCommand(
 		runCmd,

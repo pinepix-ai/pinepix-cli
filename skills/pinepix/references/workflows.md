@@ -18,19 +18,18 @@ pinepix video run \
   --no-wait \
   --output json
 
-# 4. Watch until completion (resume with same jobId on exit 20)
-pinepix job watch 190000000000000999 --timeout 10m --output json
+# 4. Watch and download in one step (resume with same command on exit 20)
+pinepix job watch 190000000000000999 --timeout 10m --out ./out/clip-01.mp4 --output json
 
-# 5. Atomic download with non-empty SHA-256 verification (use --all --out-dir for multi-image jobs)
-pinepix job download 190000000000000999 --out ./out/clip-01.mp4 --output json
+# 5. Standalone atomic download when needed (use --all --out-dir for multi-image jobs)
 pinepix job download 190000000000000888 --all --out-dir ./out/batch --output json
 ```
 
 ## Image Generation, Editing, Video Post-Processing, Dubbing & Assets
 
 - **Model selection**: `image run`, `image edit`, and `video run` use a server-provided default when `--model` is omitted and report it as `.data.model`. Pass `--model <key>` (from `pinepix model list`) when the user picked one or you already ran `pinepix estimate` for it.
-- **Image generation**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --count 2 --ref <assetId> --output json`
-- **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --output json`, `pinepix image remove-bg --source <assetId> --output json`
+- **Image generation (one-step wait + download)**: `pinepix image run --prompt "..." --resolution 2K --aspect-ratio 3:4 --ref <assetId> --out ./out/design.png --output json` (or `--count 2 --out-dir ./out/batch`). Omit `--no-wait` for image jobs so submit, wait, and download finish in one turn.
+- **Image edit / outpaint / remove-bg**: `pinepix image edit --source <assetId> --prompt "..." [--mask <maskAssetId>] --out ./out/edited.png --output json`, `pinepix image outpaint --source <assetId> --aspect-ratio 16:9 --out ./out/wide.png --output json`, `pinepix image remove-bg --source <assetId> --out ./out/cutout.png --output json`
 - **Video reference inputs**: `pinepix video run --prompt "..." --ref <imgId> --ref-video <vidId> --ref-audio <audId> --output json`
 - **Video post-processing**: `pinepix video erase --video <id> --method AUTO --no-wait --output json`, `pinepix video enhance --video <id> --target 1080p --no-wait --output json`, `pinepix video trim --video <id> --start-ms 1000 --end-ms 6000 --output json`, `pinepix video reframe --video <id> --aspect-ratio 9:16 --no-wait --output json`
 - **Text to speech (no video needed)**: pick a voice and model with `pinepix voice tts-catalog --output json`, quote with `pinepix voice tts-quote --text-file ./script.txt --voice-id <id> --output json`, then run `pinepix voice tts --text-file ./script.txt --voice-id <id> --language en --output json`. If the quote returns `performanceTagsStripped: true`, tags such as `[laughs]` are ignored by that model.
