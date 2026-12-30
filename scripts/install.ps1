@@ -145,6 +145,9 @@ try {
         Write-Host "Add $InstallDir to your User PATH to run 'pinepix' from any shell."
     }
     Write-Host "Installed pinepix $tag to $binDst"
+    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+        Write-Host "Optional: install ffmpeg (e.g. 'winget install Gyan.FFmpeg') for local multi-shot tail-frame extraction and loudness-normalized video concat."
+    }
 } finally {
     if (Test-Path $workDir) {
         Remove-Item -Path $workDir -Recurse -Force

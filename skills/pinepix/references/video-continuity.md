@@ -30,9 +30,27 @@ Do not blindly feed the previous clip's tail frame into every next shot—forcin
 4. **Cap `--ref` images at 3 (hard max 4)**: only pass assets visibly present in *that* shot (keyframe + active characters/props). Stuffing 6–10 cast/world sheets into a single call degrades hybrid or complex designs (e.g., mechanical vehicles reverting to animals, weapons morphing). For complex hybrid assets shown full-body, lock the key detail directly inside the shot's opening keyframe image, or frame medium/close-up to hide drift-prone limbs.
 5. **Lock a 180° axis table before rendering**: write down left/right screen placement, facing direction, and background landmark per character for each scene so reverse shots never flip the background behind the wrong character.
 
-## 4. Mandatory FFmpeg Helpers (Tail Frame & Loudnorm Concat)
+## 4. Local FFmpeg Helpers (Tail Frame & Loudnorm Concat)
 
 Different duration tiers on the same video model can return mixed timebases (e.g., `24fps/32kHz` vs `60fps-timebase/44.1kHz`) with **8–16 dB loudness jumps** between clips. Never raw-concat clips with `-c copy` alone.
+
+### Preflight Check & Fallback When FFmpeg Is Missing
+
+Before running any `ffmpeg`/`ffprobe` command below, check availability first:
+
+```bash
+command -v ffmpeg ffprobe >/dev/null 2>&1 || echo "MISSING_FFMPEG"
+```
+
+If `ffmpeg` or `ffprobe` is missing, **tell the user upfront** instead of letting shell commands fail:
+- **Install option (recommended for local multi-shot assembly)**:
+  - macOS: `brew install ffmpeg`
+  - Windows: `winget install Gyan.FFmpeg`
+  - Ubuntu / Debian: `sudo apt update && sudo apt install -y ffmpeg`
+  - Fedora / RHEL: `sudo dnf install -y ffmpeg`
+- **No-FFmpeg fallback (when the user cannot or prefers not to install it locally)**:
+  - **Skip Mode B tail-frame extraction**: switch the cut to **Mode A (Keyframe-First References)**—derive the next shot's opening keyframe via `pinepix image edit` from the previous shot's keyframe and pass it as the first `--ref`.
+  - **Skip local concat**: for drama projects, run cloud-side `pinepix drama compose` (server-side FFmpeg normalizes timescale and EBU R128 loudness automatically); for standalone `video run` clips, download the ordered clips into one folder (`shot-01.mp4`, `shot-02.mp4`, ...) and inform the user to assemble them in Jianying Pro / CapCut with loudness normalization enabled.
 
 ### Extract a Clear Tail Frame (Mode B Handoff)
 
