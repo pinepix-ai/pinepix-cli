@@ -208,7 +208,7 @@ func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
 				b.WriteString(fmt.Sprintf("pinepix video run --model %s --prompt \"...\" --duration 5 --no-wait --output json\n", modelKey))
 			default:
 				b.WriteString(fmt.Sprintf("pinepix estimate --type image --model %s --resolution 1K --output json\n", modelKey))
-				b.WriteString(fmt.Sprintf("pinepix image run --model %s --prompt \"...\" --resolution 1K --output json\n", modelKey))
+				b.WriteString(fmt.Sprintf("pinepix image run --model %s --prompt \"...\" --resolution 1K --out ./out.png --output json\n", modelKey))
 			}
 			b.WriteString("```\n")
 		}

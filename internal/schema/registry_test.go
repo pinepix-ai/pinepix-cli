@@ -25,12 +25,21 @@ func TestSchemaRegistryIntegrity(t *testing.T) {
 		}
 		return false
 	}
-	if !hasParam(video, "resolution") {
-		t.Fatalf("expected video run schema to document --resolution")
+	if !hasParam(video, "resolution") || !hasParam(video, "out") {
+		t.Fatalf("expected video run schema to document --resolution and --out")
 	}
 	img, ok := Lookup([]string{"image", "run"})
-	if !ok || !hasParam(img, "resolution") {
-		t.Fatalf("expected image run schema to document --resolution")
+	if !ok || !hasParam(img, "resolution") || !hasParam(img, "out") || !hasParam(img, "out-dir") {
+		t.Fatalf("expected image run schema to document --resolution, --out, and --out-dir")
+	}
+	for _, cmdPath := range [][]string{{"image", "edit"}, {"image", "outpaint"}, {"job", "watch"}} {
+		sc, ok := Lookup(cmdPath)
+		if !ok || !hasParam(sc, "out") || !hasParam(sc, "out-dir") {
+			t.Fatalf("expected %v schema to document --out and --out-dir", cmdPath)
+		}
+	}
+	if rmBg, ok := Lookup([]string{"image", "remove-bg"}); !ok || !hasParam(rmBg, "out") {
+		t.Fatalf("expected image remove-bg schema to document --out")
 	}
 	dl, ok := Lookup([]string{"job", "download"})
 	if !ok || !hasParam(dl, "asset-id") {
