@@ -56,6 +56,7 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
    - Pass `--credit-ceiling <n>` once the user has approved an amount for that job.
    - On exit `10`, show `error.details` to the user, then retry the same command with the approved `--credit-ceiling` and the returned `--idempotency-key`.
 6. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:
+   For multi-shot continuity rules (1 shot = 1 clip = 1 speaker, 180° axis locking, keyframe-first before video, serial tail-frame handoff, voice `--ref-audio` anchoring, `<= 3` ref images, and FFmpeg loudnorm concat when assembling locally), follow `references/video-continuity.md` in the `pinepix` skill. Always inspect `drama shot video-spec` first so per-shot isolated character/scene/audio references are reused consistently.
    ```bash
    pinepix drama shots <projectId> --episode 1 --output json
    pinepix drama shot video-spec <projectId> --episode 1 --shot S01 --output json

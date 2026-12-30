@@ -436,6 +436,17 @@ func (a *App) newVideoCmd() *cobra.Command {
 			if err := dl.validate(noWait); err != nil {
 				return err
 			}
+			hasBoundaryFrame := strings.TrimSpace(firstFrame) != "" || strings.TrimSpace(lastFrame) != ""
+			hasRefs := false
+			for _, id := range refs {
+				if strings.TrimSpace(id) != "" {
+					hasRefs = true
+					break
+				}
+			}
+			if hasBoundaryFrame && (hasRefs || len(refVideos) > 0 || len(refAudios) > 0) {
+				return exitcode.InvalidArg("--first-frame/--last-frame cannot be combined with --ref, --ref-video, or --ref-audio; to anchor a keyframe alongside character/video/audio refs, pass the keyframe as the first --ref and reference @Image 1 in --prompt")
+			}
 
 			payload := map[string]any{
 				"prompt":          prompt,
@@ -491,8 +502,8 @@ func (a *App) newVideoCmd() *cobra.Command {
 	runCmd.Flags().StringVar(&aspectRatio, "aspect-ratio", "9:16", "Aspect ratio (e.g. 9:16, 16:9)")
 	runCmd.Flags().StringVar(&resolution, "resolution", "", "Optional output resolution (e.g. 720p, 1080p)")
 	runCmd.Flags().StringVar(&channel, "channel", "normal", "Execution channel: normal | standard (both map to NORMAL)")
-	runCmd.Flags().StringVar(&firstFrame, "first-frame", "", "Staged first-frame image asset ID (maps to firstFrameAssetId)")
-	runCmd.Flags().StringVar(&lastFrame, "last-frame", "", "Staged last-frame image asset ID (maps to lastFrameAssetId)")
+	runCmd.Flags().StringVar(&firstFrame, "first-frame", "", "Staged first-frame image asset ID (maps to firstFrameAssetId; cannot be combined with --ref/--ref-video/--ref-audio; Seedance requires pairing with --last-frame)")
+	runCmd.Flags().StringVar(&lastFrame, "last-frame", "", "Staged last-frame image asset ID (maps to lastFrameAssetId; cannot be combined with --ref/--ref-video/--ref-audio)")
 	runCmd.Flags().StringSliceVar(&refs, "ref", nil, "Staged reference image asset IDs (maps to referenceImages[{assetId}])")
 	runCmd.Flags().StringSliceVar(&refVideos, "ref-video", nil, "Staged reference video asset IDs (maps to referenceVideoAssetIds)")
 	runCmd.Flags().StringSliceVar(&refAudios, "ref-audio", nil, "Staged reference audio asset IDs, optionally with a role: <assetId>=VOICE_CLONE|VOCAL|BGM|SFX")

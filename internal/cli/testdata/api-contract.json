@@ -697,9 +697,11 @@
       "aspectRatio": "string",
       "channel": "string:NORMAL|SLOW",
       "durationSeconds": "integer",
-      "firstFrameAssetId": "int64",
       "model": "string",
       "prompt": "string",
+      "referenceImages": "array",
+      "referenceImages[]": "object",
+      "referenceImages[].assetId": "int64",
       "resolution": "string"
     }
   },

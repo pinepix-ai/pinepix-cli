@@ -309,3 +309,10 @@ case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
   *) echo "Add ${INSTALL_DIR} to your PATH to invoke 'pinepix' directly." >&2 ;;
 esac
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  if [ "$OS" = "darwin" ]; then
+    echo "Optional: install ffmpeg ('brew install ffmpeg') for local multi-shot tail-frame extraction and loudness-normalized video concat." >&2
+  else
+    echo "Optional: install ffmpeg (e.g. 'sudo apt install ffmpeg' or 'sudo dnf install ffmpeg') for local multi-shot tail-frame extraction and loudness-normalized video concat." >&2
+  fi
+fi
