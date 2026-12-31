@@ -71,6 +71,12 @@ func TestSchemaRegistryIntegrity(t *testing.T) {
 	if taskBilling, ok := Lookup([]string{"task", "billing"}); !ok || taskBilling.Endpoint != "GET /v1/open/tasks/billing" || taskBilling.Mutates || taskBilling.Billable {
 		t.Fatalf("expected read-only task billing schema, got ok=%t schema=%+v", ok, taskBilling)
 	}
+	if upg, ok := Lookup([]string{"upgrade"}); !ok || !upg.Mutates || !upg.SupportsDry || !hasParam(upg, "yes") || !hasParam(upg, "check") {
+		t.Fatalf("expected mutating dry-runnable upgrade schema with --yes and --check, got ok=%t schema=%+v", ok, upg)
+	}
+	if ver, ok := Lookup([]string{"version"}); !ok || !hasParam(ver, "check") {
+		t.Fatalf("expected version schema to document --check, got ok=%t schema=%+v", ok, ver)
+	}
 	if _, ok := Lookup([]string{"nonexistent"}); ok {
 		t.Fatalf("expected false for unknown command schema")
 	}

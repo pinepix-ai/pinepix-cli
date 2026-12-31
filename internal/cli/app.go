@@ -49,10 +49,12 @@ type App struct {
 	Browser     auth.BrowserOpener
 	HTTPClient  *http.Client
 	Getenv      func(string) string
-	Updates     *update.Checker // nil disables the new-version check
+	Updates     *update.Checker  // nil disables the new-version check
+	Upgrader    *update.Upgrader // nil constructs a default Upgrader on demand
 
-	flags        GlobalFlags
-	updateResult func() update.Result
+	flags                GlobalFlags
+	updateResult         func() update.Result
+	suppressUpdateNotice bool
 }
 
 func NewDefaultApp() (*App, error) {
@@ -239,6 +241,13 @@ func (a *App) newAPIClient() (*api.Client, string, error) {
 		client.HTTPClient = a.HTTPClient
 		client.UploadClient = a.HTTPClient
 	}
+	if a.Updates != nil {
+		client.OnServerVersionHint = func(latest, _ string) {
+			if latest != "" {
+				a.Updates.ObserveLatest(latest)
+			}
+		}
+	}
 
 	explicitProfile := strings.TrimSpace(a.flags.Profile) != ""
 	client.AuthProvider = func(ctx context.Context) (string, error) {
@@ -339,7 +348,50 @@ func (a *App) emitSuccess(command, profile, requestID string, data any) error {
 		Profile:   profile,
 		Command:   command,
 		DryRun:    a.flags.DryRun,
+		Update:    a.currentUpdateNotice(),
 	})
+}
+
+func (a *App) currentVersion() string {
+	if a.Updates != nil && strings.TrimSpace(a.Updates.Current) != "" {
+		return strings.TrimSpace(a.Updates.Current)
+	}
+	return version.Version
+}
+
+func (a *App) latestAvailableVersion() string {
+	if a.Updates == nil {
+		return ""
+	}
+	current := a.currentVersion()
+	latest := ""
+	if a.updateResult != nil {
+		latest = a.updateResult().Latest
+	}
+	if obs := a.Updates.ObservedNewer(); update.Newer(obs, latest) || (latest == "" && obs != "") {
+		latest = obs
+	}
+	if !update.Newer(latest, current) {
+		return ""
+	}
+	return latest
+}
+
+func (a *App) currentUpdateNotice() *output.UpdateNotice {
+	if a.suppressUpdateNotice {
+		return nil
+	}
+	latest := a.latestAvailableVersion()
+	if latest == "" {
+		return nil
+	}
+	current := a.currentVersion()
+	return &output.UpdateNotice{
+		CurrentVersion: current,
+		LatestVersion:  latest,
+		UpgradeCommand: update.UpgradeCommand(),
+		Message:        upgradeHint(current, latest),
+	}
 }
 
 func (a *App) creditCeilingPtr() *int64 {

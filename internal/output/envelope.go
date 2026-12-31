@@ -18,9 +18,17 @@ type ErrorBody struct {
 	Details  any    `json:"details,omitempty"`
 }
 
+type UpdateNotice struct {
+	CurrentVersion string `json:"currentVersion"`
+	LatestVersion  string `json:"latestVersion"`
+	UpgradeCommand string `json:"upgradeCommand"`
+	Message        string `json:"message"`
+}
+
 type Meta struct {
-	RequestID string `json:"requestId,omitempty"`
-	Profile   string `json:"profile,omitempty"`
-	Command   string `json:"command,omitempty"`
-	DryRun    bool   `json:"dryRun,omitempty"`
+	RequestID string        `json:"requestId,omitempty"`
+	Profile   string        `json:"profile,omitempty"`
+	Command   string        `json:"command,omitempty"`
+	DryRun    bool          `json:"dryRun,omitempty"`
+	Update    *UpdateNotice `json:"update,omitempty"`
 }

@@ -1,9 +1,10 @@
-// Package update tells users when a newer CLI release is available.
+// Package update tells users when a newer CLI release is available and upgrades the binary.
 package update
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -12,13 +13,18 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
+	// DefaultCDNBaseURL hosts latest.txt and versioned release archives.
+	DefaultCDNBaseURL = "https://statics.pinepixai.com/cli"
+	// DefaultRepo is the official GitHub repository used with --source github.
+	DefaultRepo = "pinepix-ai/pinepix-cli"
 	// LatestURL is rewritten by the release workflow after every published version.
-	LatestURL = "https://statics.pinepixai.com/cli/latest.txt"
-	// EnvDisable turns the check off when set to any non-empty value.
+	LatestURL = DefaultCDNBaseURL + "/latest.txt"
+	// EnvDisable turns the periodic check off when set to any non-empty value.
 	EnvDisable = "PINEPIX_NO_UPDATE_CHECK"
 
 	checkInterval = 24 * time.Hour
@@ -34,6 +40,9 @@ type Checker struct {
 	StatePath string
 	Client    *http.Client
 	Now       func() time.Time
+
+	mu       sync.Mutex
+	observed string
 }
 
 // Result is empty when no newer release is known.
@@ -48,13 +57,32 @@ type state struct {
 	Latest    string    `json:"latest,omitempty"`
 }
 
+// NormalizeVersion validates a plain X.Y.Z (optional leading v) version and strips the v prefix.
+func NormalizeVersion(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if !releasePattern.MatchString(trimmed) {
+		return "", false
+	}
+	return strings.TrimPrefix(trimmed, "v"), true
+}
+
+func (c *Checker) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
 // Check never returns an error: a failed lookup must not affect the user's command.
 func (c *Checker) Check(ctx context.Context) Result {
 	if !releasePattern.MatchString(c.Current) {
 		return Result{} // development build
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	st := c.load()
-	now := c.Now()
+	now := c.now()
 	fresh := false
 	if age := now.Sub(st.CheckedAt); age < 0 || age >= checkInterval {
 		// Record the attempt first. If the state cannot be saved, skip the lookup
@@ -64,48 +92,141 @@ func (c *Checker) Check(ctx context.Context) Result {
 			return Result{}
 		}
 		fresh = true
-		if latest := c.fetch(ctx); latest != "" {
+		if latest, err := c.fetch(ctx, fetchTimeout); err == nil && latest != "" {
 			st.Latest = latest
 			_ = c.save(st)
 		}
 	}
-	if !Newer(st.Latest, c.Current) {
+	latest := pickNewest(st.Latest, c.observed)
+	if !Newer(latest, c.Current) {
 		return Result{}
 	}
-	return Result{Latest: st.Latest, Fresh: fresh}
+	return Result{Latest: latest, Fresh: fresh}
 }
 
-func (c *Checker) fetch(ctx context.Context) string {
-	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
+// CheckNow bypasses the 24h interval, queries the remote latest version directly, and refreshes the cache.
+func (c *Checker) CheckNow(ctx context.Context) (string, error) {
+	latest, err := c.fetch(ctx, 10*time.Second)
 	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	st := c.load()
+	st.CheckedAt = c.now()
+	st.Latest = latest
+	if c.StatePath != "" {
+		_ = c.save(st)
+	}
+	if Newer(latest, c.observed) {
+		c.observed = latest
+	}
+	return latest, nil
+}
+
+// ObserveLatest records a newer version advertised by the backend (e.g. X-Pinepix-Cli-Latest)
+// so users learn about fresh releases immediately without waiting for the 24h cache window.
+func (c *Checker) ObserveLatest(raw string) string {
+	latest, ok := NormalizeVersion(raw)
+	if !ok {
 		return ""
 	}
-	client := c.Client
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if Newer(latest, c.observed) || c.observed == "" {
+		c.observed = latest
+	}
+	if c.StatePath != "" {
+		st := c.load()
+		if Newer(latest, st.Latest) {
+			st.Latest = latest
+			if st.CheckedAt.IsZero() {
+				st.CheckedAt = c.now()
+			}
+			_ = c.save(st)
+		}
+	}
+	if !Newer(latest, c.Current) {
+		return ""
+	}
+	return latest
+}
+
+// ObservedNewer returns the newest observed release that is newer than Current, if any.
+func (c *Checker) ObservedNewer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !Newer(c.observed, c.Current) {
+		return ""
+	}
+	return c.observed
+}
+
+// MarkInstalled updates the local cache after a successful self-upgrade.
+func (c *Checker) MarkInstalled(ver string) {
+	clean, ok := NormalizeVersion(ver)
+	if !ok {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Current = clean
+	if Newer(clean, c.observed) || c.observed == "" {
+		c.observed = clean
+	}
+	if c.StatePath != "" {
+		st := c.load()
+		st.CheckedAt = c.now()
+		if Newer(clean, st.Latest) || st.Latest == "" {
+			st.Latest = clean
+		}
+		_ = c.save(st)
+	}
+}
+
+func (c *Checker) fetch(ctx context.Context, timeout time.Duration) (string, error) {
+	targetURL := strings.TrimSpace(c.URL)
+	if targetURL == "" {
+		targetURL = LatestURL
+	}
+	return fetchLatestText(ctx, c.Client, targetURL, timeout)
+}
+
+func fetchLatestText(ctx context.Context, client *http.Client, targetURL string, timeout time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", err
+	}
 	if client == nil {
 		client = http.DefaultClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return ""
+		return "", fmt.Errorf("latest version lookup returned HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64))
 	if err != nil {
-		return ""
+		return "", err
 	}
-	latest := strings.TrimSpace(string(raw))
-	if !releasePattern.MatchString(latest) {
-		return ""
+	latest, ok := NormalizeVersion(string(raw))
+	if !ok {
+		return "", fmt.Errorf("invalid release version %q from %s", strings.TrimSpace(string(raw)), targetURL)
 	}
-	return strings.TrimPrefix(latest, "v")
+	return latest, nil
 }
 
 func (c *Checker) load() state {
+	if c.StatePath == "" {
+		return state{}
+	}
 	var st state
 	raw, err := os.ReadFile(c.StatePath)
 	if err != nil || json.Unmarshal(raw, &st) != nil {
@@ -115,6 +236,9 @@ func (c *Checker) load() state {
 }
 
 func (c *Checker) save(st state) error {
+	if c.StatePath == "" {
+		return nil
+	}
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -138,10 +262,23 @@ func (c *Checker) save(st state) error {
 	return os.Rename(tmp.Name(), c.StatePath)
 }
 
+func pickNewest(a, b string) string {
+	if Newer(b, a) {
+		return strings.TrimPrefix(strings.TrimSpace(b), "v")
+	}
+	if clean, ok := NormalizeVersion(a); ok {
+		return clean
+	}
+	if clean, ok := NormalizeVersion(b); ok {
+		return clean
+	}
+	return ""
+}
+
 // Newer reports whether release a is newer than release b. Anything that is not
 // a plain X.Y.Z release compares as not newer.
 func Newer(a, b string) bool {
-	ma, mb := releasePattern.FindStringSubmatch(a), releasePattern.FindStringSubmatch(b)
+	ma, mb := releasePattern.FindStringSubmatch(strings.TrimSpace(a)), releasePattern.FindStringSubmatch(strings.TrimSpace(b))
 	if ma == nil || mb == nil {
 		return false
 	}
@@ -153,6 +290,11 @@ func Newer(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// UpgradeCommand is the built-in CLI self-upgrade command for users and AI agents.
+func UpgradeCommand() string {
+	return "pinepix upgrade --yes --output json"
 }
 
 // InstallCommand is the official installer one-liner for the current platform.

@@ -29,12 +29,33 @@ type CommandSchema struct {
 var registry = map[string]CommandSchema{
 	"version": {
 		Command:     "version",
-		Summary:     "Print CLI version, git commit, and build date.",
+		Summary:     "Print CLI version, git commit, and build date, or check for a newer release with --check.",
 		Mutates:     false,
 		Billable:    false,
 		SupportsDry: false,
-		ExitCodes:   []int{0},
-		Example:     "pinepix version --output json",
+		ExitCodes:   []int{0, 1, 2},
+		Params: []ParamSchema{
+			{Name: "check", Type: "boolean", Default: false, Description: "Query the remote release channel immediately for a newer version."},
+		},
+		Example: "pinepix version --output json",
+	},
+	"upgrade": {
+		Command:     "upgrade",
+		Summary:     "Check for or install a newer Pine Pix CLI binary (SHA-256 verified) and refresh bundled Agent Skills; requires --yes unless --check or --dry-run is set.",
+		Mutates:     true,
+		Billable:    false,
+		SupportsDry: true,
+		ExitCodes:   []int{0, 1, 2, 10},
+		Params: []ParamSchema{
+			{Name: "check", Type: "boolean", Default: false, Description: "Check whether a newer release is available without modifying local files."},
+			{Name: "version", Type: "string", Default: "latest", Description: "Target release version (latest or vX.Y.Z)."},
+			{Name: "source", Type: "string", Default: "cdn", Enum: []string{"cdn", "github"}, Description: "Release download source."},
+			{Name: "cdn-base-url", Type: "string", Description: "Override official CDN base URL hosting latest.txt and release archives."},
+			{Name: "base-url", Type: "string", Description: "Override release archive directory URL directly."},
+			{Name: "no-skills", Type: "boolean", Default: false, Description: "Upgrade only the binary without refreshing bundled Agent Skills."},
+			{Name: "yes", Type: "boolean", Default: false, Description: "Confirm upgrading the local binary and skills after user approval."},
+		},
+		Example: "pinepix upgrade --check --output json",
 	},
 	"briefing": {
 		Command:     "briefing",
