@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -464,6 +466,7 @@ func TestCanvasDraftValidationAndDryRun(t *testing.T) {
 		{name: "duplicate node client_id", stdin: `{"nodes":[{"client_id":"n1","type":"text","prompt":"a"},{"client_id":"n1","type":"text","prompt":"b"}]}`, args: []string{"canvas", "draft", "cv-val", "--input", "-"}},
 		{name: "invalid node type", stdin: `{"nodes":[{"client_id":"n1","type":"audio","prompt":"a"}]}`, args: []string{"canvas", "draft", "cv-val", "--input", "-"}},
 		{name: "video missing prompt", stdin: `{"nodes":[{"client_id":"n1","type":"video"}]}`, args: []string{"canvas", "draft", "cv-val", "--input", "-"}},
+		{name: "video duration above 30", stdin: `{"nodes":[{"client_id":"n1","type":"video","prompt":"x","duration_seconds":31}]}`, args: []string{"canvas", "draft", "cv-val", "--input", "-"}},
 		{name: "video duration out of range", stdin: `{"nodes":[{"client_id":"n1","type":"video","prompt":"x","duration_seconds":99}]}`, args: []string{"canvas", "draft", "cv-val", "--input", "-"}},
 		{name: "non-numeric reference asset id", stdin: `{"nodes":[{"client_id":"n1","type":"video","prompt":"x","references":["not-a-snowflake"]}]}`, args: []string{"canvas", "draft", "cv-val", "--input", "-"}},
 	}
@@ -481,6 +484,13 @@ func TestCanvasDraftValidationAndDryRun(t *testing.T) {
 				t.Fatalf("case %q: expected ok=false envelope", tc.name)
 			}
 		})
+	}
+
+	// Video duration 30 (upper boundary aligned with web FlowCanvas clamp) succeeds in dry-run.
+	out.Reset()
+	app.In = strings.NewReader(`{"nodes":[{"client_id":"n1","type":"video","prompt":"wide alley","duration_seconds":30}]}`)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-val", "--input", "-", "--dry-run"}); code != exitcode.OK {
+		t.Fatalf("canvas draft duration=30 --dry-run failed: code=%d stdout=%s", code, out.String())
 	}
 
 	// Dry-run previews payload without calling PATCH.
@@ -511,7 +521,10 @@ func TestResolveCanvasWebURLSanitization(t *testing.T) {
 
 func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 	var (
+		mu               sync.Mutex
+		projectVersion   = 4
 		pushedBible      map[string]any
+		pushedScript     map[string]any
 		pushedStoryboard map[string]any
 		submittedImages  []map[string]any
 	)
@@ -520,11 +533,13 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		ok := func(data any) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "traceId": "tr-dr", "data": data})
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/drama/projects/dr-898":
 			ok(map[string]any{
 				"id":      "dr-898",
-				"version": 4,
+				"version": projectVersion,
 				"bible": map[string]any{
 					"title": "Rainy Alley",
 					"locations": []any{
@@ -538,11 +553,15 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 				},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/drama/projects/dr-898/episodes":
+			// Real server DramaViews.EpisodeView shape: `number` (not `episodeNumber`), no per-episode `version`.
 			ok([]any{
 				map[string]any{
-					"episodeNumber": 1,
-					"version":       2,
-					"script":        map[string]any{"title": "Ep 1"},
+					"id":        "ep-898-1",
+					"projectId": "dr-898",
+					"number":    1,
+					"status":    "READY",
+					"updatedAt": "2027-01-01T00:00:00Z",
+					"script":    map[string]any{"title": "Ep 1"},
 					"storyboard": map[string]any{
 						"spatialBibles": []any{
 							map[string]any{
@@ -572,14 +591,33 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 			})
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/drama/projects/dr-898/bible":
 			_ = json.NewDecoder(r.Body).Decode(&pushedBible)
-			ok(map[string]any{"id": "dr-898", "version": 5, "bible": pushedBible["bible"]})
+			if got, _ := intFromJSONValue(pushedBible["version"]); got != projectVersion {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "VERSION_CONFLICT", "message": "version mismatch"})
+				return
+			}
+			projectVersion++
+			ok(map[string]any{"id": "dr-898", "version": projectVersion, "bible": pushedBible["bible"]})
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/drama/projects/dr-898/episodes/1/script":
-			var b map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&b)
-			ok(map[string]any{"episodeNumber": 1, "version": 3, "script": b["script"]})
+			_ = json.NewDecoder(r.Body).Decode(&pushedScript)
+			if got, _ := intFromJSONValue(pushedScript["version"]); got != projectVersion {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "VERSION_CONFLICT", "message": "version mismatch"})
+				return
+			}
+			projectVersion++
+			// Real server returns EpisodeView without `version`.
+			ok(map[string]any{"id": "ep-898-1", "projectId": "dr-898", "number": 1, "script": pushedScript["script"], "updatedAt": "2027-01-01T00:01:00Z"})
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/drama/projects/dr-898/episodes/1/storyboard":
 			_ = json.NewDecoder(r.Body).Decode(&pushedStoryboard)
-			ok(map[string]any{"episodeNumber": 1, "version": 3, "storyboard": pushedStoryboard["storyboard"]})
+			if got, _ := intFromJSONValue(pushedStoryboard["version"]); got != projectVersion {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "VERSION_CONFLICT", "message": "version mismatch"})
+				return
+			}
+			projectVersion++
+			// Real server returns EpisodeView without `version`.
+			ok(map[string]any{"id": "ep-898-1", "projectId": "dr-898", "number": 1, "storyboard": pushedStoryboard["storyboard"], "updatedAt": "2027-01-01T00:02:00Z"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/drama/projects/dr-legacy":
 			ok(map[string]any{
 				"id":      "dr-legacy",
@@ -589,10 +627,11 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/drama/projects/dr-legacy/episodes":
 			ok([]any{
 				map[string]any{
-					"episodeNumber": 1,
-					"version":       1,
-					"script":        map[string]any{"title": "Ep 1"},
-					"storyboard":    map[string]any{"shots": []any{map[string]any{"id": "K001", "shot": "wide shot"}}},
+					"id":         "ep-legacy-1",
+					"projectId":  "dr-legacy",
+					"number":     1,
+					"script":     map[string]any{"title": "Ep 1"},
+					"storyboard": map[string]any{"shots": []any{map[string]any{"id": "K001", "shot": "wide shot"}}},
 				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/drama/projects/dr-898/jobs/image":
@@ -614,13 +653,34 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		ExpiresAt:   clk.Now().Add(time.Hour),
 	})
 
-	// 1. drama diff --pull preserves #898/#899 fields and reports continuitySummary.
+	// 1. drama diff --pull reads real EpisodeView.number, writes all 3 snapshots with project version, and reports continuitySummary.
 	ws := t.TempDir()
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{"drama", "diff", "dr-898", "--dir", ws, "--pull"}); code != exitcode.OK {
 		t.Fatalf("drama diff --pull failed: code=%d stdout=%s", code, out.String())
 	}
 	diffData := decodeEnvelope(t, out).Data.(map[string]any)
+	pulledFiles, _ := diffData["pulledFiles"].([]any)
+	if len(pulledFiles) != 3 {
+		t.Fatalf("expected bible + script + storyboard pulled for real EpisodeView.number, got %+v", diffData)
+	}
+	for _, rel := range []string{
+		filepath.Join("cast", "bible.json"),
+		filepath.Join("story", "episode-01.json"),
+		filepath.Join("shots", "episode-01.json"),
+	} {
+		raw, err := os.ReadFile(filepath.Join(ws, rel))
+		if err != nil {
+			t.Fatalf("expected pulled snapshot %s: %v", rel, err)
+		}
+		var snap map[string]any
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			t.Fatalf("invalid snapshot JSON %s: %v", rel, err)
+		}
+		if v, ok := intFromJSONValue(snap["version"]); !ok || v != 4 {
+			t.Fatalf("snapshot %s must carry project-level version 4, got %+v", rel, snap)
+		}
+	}
 	summary, _ := diffData["continuitySummary"].(map[string]any)
 	if summary == nil ||
 		summary["spatialBibleCount"].(float64) != 1 ||
@@ -630,10 +690,30 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		t.Fatalf("unexpected continuitySummary: %+v", diffData)
 	}
 
-	// 2. drama push round-trips multiViewImageAssetId, spatialBibles, and all 5 Shot continuity fields losslessly.
+	// Second drama diff without changes reports inSync=true across bible, script, and storyboard.
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"drama", "diff", "dr-898", "--dir", ws}); code != exitcode.OK {
+		t.Fatalf("second drama diff failed: code=%d stdout=%s", code, out.String())
+	}
+	secondDiff := decodeEnvelope(t, out).Data.(map[string]any)
+	if secondDiff["inSync"] != true {
+		t.Fatalf("expected inSync=true right after --pull, got %+v", secondDiff)
+	}
+
+	// 2. drama push round-trips multiViewImageAssetId, spatialBibles, and all 5 Shot continuity fields with advancing project versions (4 -> 5 -> 6).
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{"drama", "push", "dr-898", "--dir", ws}); code != exitcode.OK {
 		t.Fatalf("drama push failed: code=%d stdout=%s", code, out.String())
+	}
+	pushData := decodeEnvelope(t, out).Data.(map[string]any)
+	if pushed, _ := pushData["pushed"].([]any); len(pushed) != 3 {
+		t.Fatalf("expected 3 pushed artifacts (bible/script/storyboard), got %+v", pushData)
+	}
+	if skipped, _ := pushData["skipped"].([]any); len(skipped) != 0 {
+		t.Fatalf("expected 0 skipped artifacts, got %+v", pushData)
+	}
+	if pushedScript == nil {
+		t.Fatalf("expected script PUT to be called")
 	}
 	bibleLocs := pushedBible["bible"].(map[string]any)["locations"].([]any)
 	if bibleLocs[0].(map[string]any)["multiViewImageAssetId"] != "5002" {
@@ -660,7 +740,7 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		t.Fatalf("legacy drama diff should omit continuitySummary when zero, got %+v", legacyData)
 	}
 
-	// 4. drama shot image supports --scene-multiview (L01 -> L01:multiview) and --character-layout dual_panel_60_40.
+	// 4. drama shot image supports --scene-multiview (L01 -> L01:multiview), --character-layout dual_panel_60_40, and closeup_face (C01 -> C01:face).
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{
 		"drama", "shot", "image", "dr-898",
@@ -681,14 +761,40 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 	}); code != exitcode.OK {
 		t.Fatalf("drama shot image --character-layout failed: code=%d stdout=%s", code, out.String())
 	}
-	if len(submittedImages) != 2 {
-		t.Fatalf("expected 2 image jobs, got %d", len(submittedImages))
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"drama", "shot", "image", "dr-898",
+		"--subject", "C01",
+		"--character-layout", "closeup_face",
+		"--prompt", "Young detective sharp eyes",
+		"--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("drama shot image --character-layout closeup_face failed: code=%d stdout=%s", code, out.String())
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{
+		"drama", "shot", "image", "dr-898",
+		"--subject", "C01:face",
+		"--character-layout", "closeup_face",
+		"--prompt", "Young detective sharp eyes",
+		"--no-wait",
+	}); code != exitcode.OK {
+		t.Fatalf("drama shot image --subject C01:face --character-layout closeup_face failed: code=%d stdout=%s", code, out.String())
+	}
+	if len(submittedImages) != 4 {
+		t.Fatalf("expected 4 image jobs, got %d", len(submittedImages))
 	}
 	if submittedImages[0]["subject"] != "L01:multiview" || submittedImages[0]["episodeNumber"] != nil {
 		t.Fatalf("expected L01:multiview without episodeNumber, got %+v", submittedImages[0])
 	}
 	if submittedImages[1]["subject"] != "C01" || !strings.Contains(strFromAny(submittedImages[1]["prompt"]), "60/40") {
 		t.Fatalf("expected dual_panel_60_40 guidance appended to prompt, got %+v", submittedImages[1])
+	}
+	if submittedImages[2]["subject"] != "C01:face" || submittedImages[2]["episodeNumber"] != nil {
+		t.Fatalf("expected closeup_face on C01 to auto-normalize to C01:face, got %+v", submittedImages[2])
+	}
+	if submittedImages[3]["subject"] != "C01:face" {
+		t.Fatalf("expected explicit C01:face with closeup_face to stay C01:face, got %+v", submittedImages[3])
 	}
 
 	// 5. Invalid combinations exit 2.
@@ -697,10 +803,409 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		{"drama", "shot", "image", "dr-898", "--subject", "C01:face", "--scene-multiview", "--prompt", "x"},
 		{"drama", "shot", "image", "dr-898", "--subject", "C01", "--character-layout", "bad_layout", "--prompt", "x"},
 		{"drama", "shot", "image", "dr-898", "--subject", "L01", "--scene-multiview", "--character-layout", "dual_panel_60_40", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--episode", "1", "--subject", "C01", "--character-layout", "dual_panel_60_40", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "L01", "--character-layout", "dual_panel_60_40", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "P01", "--character-layout", "single_portrait", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "S01", "--character-layout", "three_view", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "K001", "--character-layout", "closeup_face", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "L01:multiview", "--character-layout", "dual_panel_60_40", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "C01:face", "--character-layout", "dual_panel_60_40", "--prompt", "x"},
+		{"drama", "shot", "image", "dr-898", "--subject", "prop-sword", "--character-layout", "single_portrait", "--prompt", "x"},
 	} {
 		out.Reset()
 		if code := app.Execute(context.Background(), badArgs); code != exitcode.InvalidArgs {
 			t.Fatalf("args %v must exit 2, got %d stdout=%s", badArgs, code, out.String())
 		}
+	}
+}
+
+func TestCanvasDraftDeterministicKeyAndErrorDetailsOn5xxAndNetworkFailure(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		version    = 1
+		currentDoc = map[string]any{"nodes": []any{}, "edges": []any{}}
+		patchCalls atomic.Int32
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code":    "OK",
+				"traceId": "tr-get",
+				"data":    map[string]any{"id": "cv-5xx", "version": version, "doc": currentDoc},
+			})
+		case http.MethodPatch:
+			n := patchCalls.Add(1)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			// Simulate server persisting the draft before failing with 502 on the response path.
+			version++
+			currentDoc, _ = body["doc"].(map[string]any)
+			if n == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "UPSTREAM_502", "message": "gateway timeout"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code":    "OK",
+				"traceId": "tr-patch",
+				"data":    map[string]any{"id": "cv-5xx", "version": version, "doc": currentDoc},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, clk := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeOAuth, AccessToken: "tok", ExpiresAt: clk.Now().Add(time.Hour),
+	})
+
+	// 1. First call omits --idempotency-key and receives 502 after server persisted.
+	// Error must include deterministic idempotencyKey and outcomeUnknown=true.
+	out.Reset()
+	app.In = strings.NewReader(`{"nodes":[{"client_id":"shot_1","type":"video","prompt":"slow push in"}]}`)
+	code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-5xx", "--input", "-", "--output", "json"})
+	if code != exitcode.GeneralError {
+		t.Fatalf("expected exit 1 on PATCH 502, got %d stdout=%s", code, out.String())
+	}
+	env := decodeEnvelope(t, out)
+	if env.OK || env.Error == nil {
+		t.Fatalf("expected error envelope, got %+v", env)
+	}
+	details, _ := env.Error.Details.(map[string]any)
+	derivedKey := strFromAny(details["idempotencyKey"])
+	if !strings.HasPrefix(derivedKey, "draft-") {
+		t.Fatalf("expected deterministic draft-* idempotencyKey in error details, got %+v", details)
+	}
+	if details["outcomeUnknown"] != true {
+		t.Fatalf("expected outcomeUnknown=true on PATCH 502, got %+v", details)
+	}
+	if !strings.Contains(env.Error.Message, derivedKey) {
+		t.Fatalf("expected retry guidance mentioning %q in error message, got %q", derivedKey, env.Error.Message)
+	}
+
+	// 2. Retrying with semantically identical input (different whitespace, still no --idempotency-key)
+	// derives the exact same key and reuses the persisted draft with zero extra PATCH calls.
+	out.Reset()
+	app.In = strings.NewReader("{\n  \"nodes\": [ { \"client_id\": \"shot_1\", \"type\": \"video\", \"prompt\": \"  slow push in  \" } ]\n}")
+	code = app.Execute(context.Background(), []string{"canvas", "draft", "cv-5xx", "--input", "-", "--output", "json"})
+	if code != exitcode.OK {
+		t.Fatalf("expected deterministic retry to reuse persisted draft, got code=%d stdout=%s", code, out.String())
+	}
+	reuseData := decodeEnvelope(t, out).Data.(map[string]any)
+	if reuseData["reused"] != true || reuseData["idempotency_key"] != derivedKey {
+		t.Fatalf("expected reused=true with derived key %q, got %+v", derivedKey, reuseData)
+	}
+	if patchCalls.Load() != 1 {
+		t.Fatalf("expected zero additional PATCH calls on retry, got %d", patchCalls.Load())
+	}
+
+	// 3. Network error during PATCH also returns idempotencyKey + outcomeUnknown=true.
+	netSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{"id": "cv-net", "version": 1, "doc": map[string]any{"nodes": []any{}, "edges": []any{}}},
+			})
+			return
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer netSrv.Close()
+
+	appNet, outNet, _, credsNet, clkNet := newTestApp(t, netSrv.URL)
+	_ = credsNet.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeOAuth, AccessToken: "tok", ExpiresAt: clkNet.Now().Add(time.Hour),
+	})
+	appNet.In = strings.NewReader(`{"nodes":[{"client_id":"n1","type":"text","prompt":"hello"}]}`)
+	code = appNet.Execute(context.Background(), []string{"canvas", "draft", "cv-net", "--input", "-", "--output", "json"})
+	if code != exitcode.GeneralError {
+		t.Fatalf("expected exit 1 on PATCH network error, got %d stdout=%s", code, outNet.String())
+	}
+	netEnv := decodeEnvelope(t, outNet)
+	netDetails, _ := netEnv.Error.Details.(map[string]any)
+	if strFromAny(netDetails["idempotencyKey"]) == "" || netDetails["outcomeUnknown"] != true {
+		t.Fatalf("expected idempotencyKey and outcomeUnknown=true on network error, got %+v", netDetails)
+	}
+}
+
+func TestCanvasDraftCASConflictExhaustedReturnsErrorWithKey(t *testing.T) {
+	var patchCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{"id": "cv-conflict", "version": 1, "doc": map[string]any{"nodes": []any{}, "edges": []any{}}},
+			})
+			return
+		}
+		patchCalls.Add(1)
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code":    "CANVAS_PROJECT_VERSION_CONFLICT",
+			"message": "version conflict",
+			"data":    map[string]any{"currentVersion": 2},
+		})
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, clk := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeOAuth, AccessToken: "tok", ExpiresAt: clk.Now().Add(time.Hour),
+	})
+	app.In = strings.NewReader(`{"nodes":[{"client_id":"n1","type":"text","prompt":"conflict test"}]}`)
+	code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-conflict", "--input", "-", "--idempotency-key", "k-conflict"})
+	if code != exitcode.GeneralError {
+		t.Fatalf("expected exit 1 after CAS 409 exhausted, got %d stdout=%s", code, out.String())
+	}
+	if patchCalls.Load() != maxCanvasDraftAttempts {
+		t.Fatalf("expected %d PATCH attempts, got %d", maxCanvasDraftAttempts, patchCalls.Load())
+	}
+	env := decodeEnvelope(t, out)
+	details, _ := env.Error.Details.(map[string]any)
+	if details["idempotencyKey"] != "k-conflict" {
+		t.Fatalf("expected idempotencyKey preserved on CAS exhaustion, got %+v", details)
+	}
+	if details["outcomeUnknown"] == true {
+		t.Fatalf("CAS 409 exhaustion is a definitive rejection, outcomeUnknown must not be true: %+v", details)
+	}
+}
+
+func TestCanvasDraftInputExceeding4MiBRejectedWithoutHTTP(t *testing.T) {
+	var httpHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, clk := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeOAuth, AccessToken: "tok", ExpiresAt: clk.Now().Add(time.Hour),
+	})
+
+	oversized := `{"nodes":[{"client_id":"n1","type":"text","prompt":"` + strings.Repeat("a", maxCanvasDraftInputBytes) + `"}]}`
+
+	// Stdin > 4 MiB
+	out.Reset()
+	app.In = strings.NewReader(oversized)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-big", "--input", "-"}); code != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 for >4MiB stdin, got %d stdout=%s", code, out.String())
+	}
+
+	// File > 4 MiB
+	bigFile := filepath.Join(t.TempDir(), "big.json")
+	if err := os.WriteFile(bigFile, []byte(oversized), 0o600); err != nil {
+		t.Fatalf("write big file: %v", err)
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-big", "--input", bigFile}); code != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 for >4MiB file, got %d stdout=%s", code, out.String())
+	}
+
+	if httpHits.Load() != 0 {
+		t.Fatalf("oversized >4MiB input must fail before any HTTP call, got %d calls", httpHits.Load())
+	}
+}
+
+func TestCanvasDraftIdempotencyKeyReusedDifferentInputAndPartialDeletion(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		version    = 1
+		currentDoc = map[string]any{"nodes": []any{}, "edges": []any{}}
+		patchCalls atomic.Int32
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{"id": "cv-hash", "version": version, "doc": currentDoc},
+			})
+		case http.MethodPatch:
+			patchCalls.Add(1)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			version++
+			currentDoc, _ = body["doc"].(map[string]any)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{"id": "cv-hash", "version": version, "doc": currentDoc},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, clk := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeOAuth, AccessToken: "tok", ExpiresAt: clk.Now().Add(time.Hour),
+	})
+
+	originalInput := `{"groups":[{"client_id":"g1","title":"Ep1","nodes":[{"client_id":"s1","type":"image","prompt":"scene one"},{"client_id":"s2","type":"text","prompt":"note two"}]}]}`
+	out.Reset()
+	app.In = strings.NewReader(originalInput)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-hash", "--input", "-", "--idempotency-key", "shared-key"}); code != exitcode.OK {
+		t.Fatalf("initial canvas draft failed: code=%d stdout=%s", code, out.String())
+	}
+
+	// 1. Reusing the same key with different input exits 2 with IDEMPOTENCY_KEY_REUSED and issues no PATCH.
+	out.Reset()
+	app.In = strings.NewReader(`{"groups":[{"client_id":"g1","title":"Ep1","nodes":[{"client_id":"s1","type":"image","prompt":"DIFFERENT prompt"},{"client_id":"s2","type":"text","prompt":"note two"}]}]}`)
+	code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-hash", "--input", "-", "--idempotency-key", "shared-key"})
+	if code != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 on IDEMPOTENCY_KEY_REUSED, got %d stdout=%s", code, out.String())
+	}
+	env := decodeEnvelope(t, out)
+	if env.Error == nil || env.Error.Code != "IDEMPOTENCY_KEY_REUSED" {
+		t.Fatalf("expected IDEMPOTENCY_KEY_REUSED error code, got %+v", env)
+	}
+	if patchCalls.Load() != 1 {
+		t.Fatalf("different input with reused key must not send PATCH, patchCalls=%d", patchCalls.Load())
+	}
+
+	// 2. Delete one persisted node (s2) on the server, then re-run with the original input & same key:
+	// returns reused=true and reports missing_client_ids=["s2"] with zero PATCH.
+	mu.Lock()
+	rawNodes := currentDoc["nodes"].([]any)
+	filtered := make([]any, 0, len(rawNodes))
+	for _, raw := range rawNodes {
+		m := raw.(map[string]any)
+		d, _ := m["data"].(map[string]any)
+		if strFromAny(d["draftClientId"]) == "s2" {
+			continue
+		}
+		filtered = append(filtered, raw)
+	}
+	currentDoc["nodes"] = filtered
+	mu.Unlock()
+
+	out.Reset()
+	app.In = strings.NewReader(originalInput)
+	code = app.Execute(context.Background(), []string{"canvas", "draft", "cv-hash", "--input", "-", "--idempotency-key", "shared-key"})
+	if code != exitcode.OK {
+		t.Fatalf("partial reuse should succeed with missing_client_ids, got %d stdout=%s", code, out.String())
+	}
+	reuseData := decodeEnvelope(t, out).Data.(map[string]any)
+	if reuseData["reused"] != true {
+		t.Fatalf("expected reused=true, got %+v", reuseData)
+	}
+	missing, _ := reuseData["missing_client_ids"].([]any)
+	if len(missing) != 1 || missing[0] != "s2" {
+		t.Fatalf("expected missing_client_ids=[\"s2\"], got %+v", reuseData)
+	}
+	if patchCalls.Load() != 1 {
+		t.Fatalf("partial reuse must not send PATCH, patchCalls=%d", patchCalls.Load())
+	}
+}
+
+func TestCanvasDraftPreflightLimitsExistingPlusNew(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		currentDoc map[string]any
+		patchCalls atomic.Int32
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodPatch {
+			patchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{"id": "cv-lim", "version": 2, "doc": currentDoc},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": "OK",
+			"data": map[string]any{"id": "cv-lim", "version": 1, "doc": currentDoc},
+		})
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, clk := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType: auth.AuthTypeOAuth, AccessToken: "tok", ExpiresAt: clk.Now().Add(time.Hour),
+	})
+
+	// 1. Existing 1998 nodes + 1 group + 2 draft nodes = 2001 > 2000 -> exit 2, no PATCH.
+	existingNodes := make([]any, 1998)
+	for i := range existingNodes {
+		existingNodes[i] = map[string]any{
+			"id":       fmt.Sprintf("ex-%d", i),
+			"type":     "kalo-text",
+			"position": map[string]any{"x": float64(i), "y": 0.0},
+			"data":     map[string]any{"type": "kalo-text", "text": "x"},
+		}
+	}
+	mu.Lock()
+	currentDoc = map[string]any{"nodes": existingNodes, "edges": []any{}}
+	mu.Unlock()
+
+	out.Reset()
+	app.In = strings.NewReader(`{"groups":[{"client_id":"g1","title":"G","nodes":[{"client_id":"n1","type":"text","prompt":"a"},{"client_id":"n2","type":"text","prompt":"b"}]}]}`)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-lim", "--input", "-"}); code != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 when existing+new nodes > 2000, got %d stdout=%s", code, out.String())
+	}
+
+	// 2. Existing 3999 edges + 2 new ref edges = 4001 > 4000 -> exit 2, no PATCH.
+	existingEdges := make([]any, 3999)
+	for i := range existingEdges {
+		existingEdges[i] = map[string]any{"id": fmt.Sprintf("e-%d", i), "source": "a", "target": "b"}
+	}
+	mu.Lock()
+	currentDoc = map[string]any{"nodes": []any{}, "edges": existingEdges}
+	mu.Unlock()
+
+	out.Reset()
+	app.In = strings.NewReader(`{"nodes":[{"client_id":"n1","type":"image","prompt":"p","references":["101","102"]}]}`)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-lim", "--input", "-"}); code != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 when existing+new edges > 4000, got %d stdout=%s", code, out.String())
+	}
+
+	// 3. Existing 499 unique asset refs + 2 new unique asset refs = 501 > 500 -> exit 2, no PATCH.
+	refNodes := make([]any, 499)
+	for i := range refNodes {
+		aid := strconv.Itoa(10000 + i)
+		refNodes[i] = map[string]any{
+			"id":       "m-" + aid,
+			"type":     "kalo-media",
+			"assetId":  aid,
+			"position": map[string]any{"x": 0.0, "y": float64(i)},
+			"data":     map[string]any{"type": "kalo-media", "assetId": aid},
+		}
+	}
+	mu.Lock()
+	currentDoc = map[string]any{"nodes": refNodes, "edges": []any{}}
+	mu.Unlock()
+
+	out.Reset()
+	app.In = strings.NewReader(`{"nodes":[{"client_id":"n1","type":"image","prompt":"p","references":["90001","90002"]}]}`)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-lim", "--input", "-"}); code != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 when existing+new unique asset refs > 500, got %d stdout=%s", code, out.String())
+	}
+	if patchCalls.Load() != 0 {
+		t.Fatalf("preflight limit rejections must never send PATCH, got %d", patchCalls.Load())
+	}
+
+	// Referencing an already-counted asset keeps unique refs at 499 <= 500 and succeeds.
+	out.Reset()
+	app.In = strings.NewReader(`{"nodes":[{"client_id":"n1","type":"image","prompt":"p","references":["10000"]}]}`)
+	if code := app.Execute(context.Background(), []string{"canvas", "draft", "cv-lim", "--input", "-"}); code != exitcode.OK {
+		t.Fatalf("expected deduped existing asset ref to stay within 500 limit, got %d stdout=%s", code, out.String())
+	}
+	if patchCalls.Load() != 1 {
+		t.Fatalf("expected 1 PATCH for valid within-limit draft, got %d", patchCalls.Load())
 	}
 }

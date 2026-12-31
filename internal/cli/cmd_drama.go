@@ -295,16 +295,21 @@ func (a *App) newDramaCmd() *cobra.Command {
 			}
 
 			// 2. Compare episodes -> story/episode-XX.json and shots/episode-XX.json
+			// Server EpisodeView identifies episodes via `number` and shares the project-level optimistic-lock `version`.
 			for _, ep := range episodes {
-				epNum := intFromAny(ep["episodeNumber"])
+				epNum := episodeNumberFromMap(ep)
 				if epNum <= 0 {
 					continue
+				}
+				epVersion := project["version"]
+				if epVersion == nil {
+					epVersion = ep["version"]
 				}
 				scriptPath := filepath.Join(workspace, "story", fmt.Sprintf("episode-%02d.json", epNum))
 				remoteScriptSnap := map[string]any{
 					"projectId":     projectID,
 					"episodeNumber": epNum,
-					"version":       ep["version"],
+					"version":       epVersion,
 					"script":        ep["script"],
 				}
 				if status := compareJSONFile(scriptPath, remoteScriptSnap); status != "in_sync" {
@@ -326,7 +331,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				remoteShotsSnap := map[string]any{
 					"projectId":     projectID,
 					"episodeNumber": epNum,
-					"version":       ep["version"],
+					"version":       epVersion,
 					"storyboard":    ep["storyboard"],
 				}
 				if status := compareJSONFile(shotsPath, remoteShotsSnap); status != "in_sync" {
@@ -382,6 +387,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 			pushed := make([]map[string]any, 0)
 			skipped := make([]map[string]any, 0)
 			var lastReqID string
+			var latestProjectVersion any
 
 			// 1. Push cast/bible.json if present with non-null bible and version
 			biblePath := filepath.Join(workspace, "cast", "bible.json")
@@ -395,8 +401,9 @@ func (a *App) newDramaCmd() *cobra.Command {
 						"reason":   "missing required version or bible field (run `pinepix drama diff <projectId> --pull` first)",
 					})
 				} else {
+					reqVer := localBible["version"]
 					body := map[string]any{
-						"version": localBible["version"],
+						"version": reqVer,
 						"bible":   localBible["bible"],
 					}
 					if a.flags.DryRun {
@@ -411,12 +418,14 @@ func (a *App) newDramaCmd() *cobra.Command {
 						if meta != nil && meta.RequestID != "" {
 							lastReqID = meta.RequestID
 						}
+						nextVer := nextDramaProjectVersion(reqVer, updated["version"])
+						latestProjectVersion = nextVer
 						_, _ = writeJSONWithArchive(biblePath, map[string]any{
 							"projectId": projectID,
-							"version":   updated["version"],
+							"version":   nextVer,
 							"bible":     updated["bible"],
 						})
-						pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "newVersion": updated["version"]})
+						pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "newVersion": nextVer})
 					}
 				}
 			}
@@ -431,7 +440,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				if !ok {
 					continue
 				}
-				epNum := intFromAny(localScript["episodeNumber"])
+				epNum := episodeNumberFromMap(localScript)
 				if epNum <= 0 || localScript["script"] == nil || localScript["version"] == nil {
 					skipped = append(skipped, map[string]any{
 						"artifact": "script",
@@ -440,8 +449,12 @@ func (a *App) newDramaCmd() *cobra.Command {
 					})
 					continue
 				}
+				reqVer := localScript["version"]
+				if latestProjectVersion != nil {
+					reqVer = latestProjectVersion
+				}
 				body := map[string]any{
-					"version": localScript["version"],
+					"version": reqVer,
 					"script":  localScript["script"],
 				}
 				if a.flags.DryRun {
@@ -457,13 +470,15 @@ func (a *App) newDramaCmd() *cobra.Command {
 					if meta != nil && meta.RequestID != "" {
 						lastReqID = meta.RequestID
 					}
+					nextVer := nextDramaProjectVersion(reqVer, updated["version"])
+					latestProjectVersion = nextVer
 					_, _ = writeJSONWithArchive(sp, map[string]any{
 						"projectId":     projectID,
 						"episodeNumber": epNum,
-						"version":       updated["version"],
+						"version":       nextVer,
 						"script":        updated["script"],
 					})
-					pushed = append(pushed, map[string]any{"artifact": "script", "episodeNumber": epNum, "path": sp, "newVersion": updated["version"]})
+					pushed = append(pushed, map[string]any{"artifact": "script", "episodeNumber": epNum, "path": sp, "newVersion": nextVer})
 				}
 			}
 
@@ -477,7 +492,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				if !ok {
 					continue
 				}
-				epNum := intFromAny(localBoard["episodeNumber"])
+				epNum := episodeNumberFromMap(localBoard)
 				if epNum <= 0 || localBoard["storyboard"] == nil || localBoard["version"] == nil {
 					skipped = append(skipped, map[string]any{
 						"artifact": "storyboard",
@@ -486,8 +501,12 @@ func (a *App) newDramaCmd() *cobra.Command {
 					})
 					continue
 				}
+				reqVer := localBoard["version"]
+				if latestProjectVersion != nil {
+					reqVer = latestProjectVersion
+				}
 				body := map[string]any{
-					"version":    localBoard["version"],
+					"version":    reqVer,
 					"storyboard": localBoard["storyboard"],
 				}
 				if a.flags.DryRun {
@@ -503,13 +522,15 @@ func (a *App) newDramaCmd() *cobra.Command {
 					if meta != nil && meta.RequestID != "" {
 						lastReqID = meta.RequestID
 					}
+					nextVer := nextDramaProjectVersion(reqVer, updated["version"])
+					latestProjectVersion = nextVer
 					_, _ = writeJSONWithArchive(shp, map[string]any{
 						"projectId":     projectID,
 						"episodeNumber": epNum,
-						"version":       updated["version"],
+						"version":       nextVer,
 						"storyboard":    updated["storyboard"],
 					})
-					pushed = append(pushed, map[string]any{"artifact": "storyboard", "episodeNumber": epNum, "path": shp, "newVersion": updated["version"]})
+					pushed = append(pushed, map[string]any{"artifact": "storyboard", "episodeNumber": epNum, "path": shp, "newVersion": nextVer})
 				}
 			}
 
@@ -833,8 +854,15 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 				}
 			}
 			if charLayout != "" {
+				if imgEpisode > 0 {
+					return exitcode.InvalidArg("--character-layout targets project-level bible characters and cannot be combined with --episode")
+				}
 				var err error
 				prompt, err = applyDramaCharacterLayoutHint(prompt, charLayout)
+				if err != nil {
+					return err
+				}
+				subject, err = normalizeDramaCharacterLayoutSubject(subject, charLayout)
 				if err != nil {
 					return err
 				}
@@ -873,7 +901,7 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 	imageCmd.Flags().StringVar(&imgRatio, "aspect-ratio", "", "Optional aspect ratio (e.g. 9:16, 16:9)")
 	imageCmd.Flags().StringSliceVar(&imgRefs, "ref", nil, "Reference asset IDs (referenceAssetIds; omitted L01:multiview automatically reuses location main image)")
 	imageCmd.Flags().StringVar(&imgCacheKey, "cache-key", "", "Optional cache key for idempotent reuse")
-	imageCmd.Flags().StringVar(&imgCharLayout, "character-layout", "", "Optional character casting sheet layout hint appended to prompt: dual_panel_60_40 | three_view | single_portrait | closeup_face")
+	imageCmd.Flags().StringVar(&imgCharLayout, "character-layout", "", "Optional character casting sheet layout hint appended to prompt (project-level character subjects only; closeup_face auto-normalizes <id> to <id>:face): dual_panel_60_40 | three_view | single_portrait | closeup_face")
 	imageCmd.Flags().BoolVar(&imgSceneMultiView, "scene-multiview", false, "Target the 2x2 scene multi-view slot (<locationId>:multiview) without overwriting the main location image")
 	imageCmd.Flags().StringVar(&imgExtra, "extra", "", "Additional JSON fields for SubmitImageJobRequest")
 	imageCmd.Flags().BoolVar(&imgNoWait, "no-wait", false, "Return immediately with jobId")
@@ -1170,6 +1198,23 @@ func intFromAny(v any) int {
 	}
 }
 
+func episodeNumberFromMap(m map[string]any) int {
+	if n := intFromAny(m["number"]); n > 0 {
+		return n
+	}
+	return intFromAny(m["episodeNumber"])
+}
+
+func nextDramaProjectVersion(sentVersion, returnedVersion any) any {
+	if returnedVersion != nil {
+		return returnedVersion
+	}
+	if n, ok := intFromJSONValue(sentVersion); ok {
+		return n + 1
+	}
+	return sentVersion
+}
+
 func normalizeSceneMultiViewSubject(subject string) (string, error) {
 	trimmed := strings.TrimSpace(subject)
 	if trimmed == "" {
@@ -1182,6 +1227,68 @@ func normalizeSceneMultiViewSubject(subject string) (string, error) {
 		return strings.TrimSpace(base) + ":multiview", nil
 	}
 	return trimmed + ":multiview", nil
+}
+
+func normalizeDramaCharacterLayoutSubject(subject, layout string) (string, error) {
+	trimmed := strings.TrimSpace(subject)
+	if trimmed == "" {
+		return "", exitcode.InvalidArg("--subject is required")
+	}
+	base, suffix, hasColon := strings.Cut(trimmed, ":")
+	base = strings.TrimSpace(base)
+	suffix = strings.ToLower(strings.TrimSpace(suffix))
+	if base == "" {
+		return "", exitcode.InvalidArg("--character-layout requires a character subject like C01 or C01:face")
+	}
+	if isNonCharacterDramaSubject(base) {
+		return "", exitcode.InvalidArg(fmt.Sprintf("--character-layout requires a character subject like C01 or C01:face (got %q)", trimmed))
+	}
+	if hasColon {
+		if suffix != "face" {
+			return "", exitcode.InvalidArg(fmt.Sprintf("--character-layout cannot be used with non-character slot %q (use a character ID like C01 or C01:face)", trimmed))
+		}
+		if layout != "closeup_face" {
+			return "", exitcode.InvalidArg(fmt.Sprintf("--character-layout %s targets the main character sheet and cannot be combined with :face slot %q", layout, trimmed))
+		}
+		return base + ":face", nil
+	}
+	if layout == "closeup_face" {
+		return base + ":face", nil
+	}
+	return base, nil
+}
+
+func isNonCharacterDramaSubject(base string) bool {
+	lower := strings.ToLower(strings.TrimSpace(base))
+	if lower == "" {
+		return true
+	}
+	for _, prefix := range []string{"loc-", "loc_", "location-", "location_", "scene-", "scene_", "prop-", "prop_", "shot-", "shot_"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	// Standard drama IDs: L01 (location), P01 (prop), S01/K001 (scene/shot), E1 (episode).
+	switch lower[0] {
+	case 'l', 'p', 's', 'k', 'e':
+		rest := lower[1:]
+		if strings.HasPrefix(rest, "-") || strings.HasPrefix(rest, "_") {
+			rest = rest[1:]
+		}
+		if len(rest) > 0 && isAllASCIIStaticDigits(rest) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllASCIIStaticDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func applyDramaCharacterLayoutHint(prompt, layout string) (string, error) {

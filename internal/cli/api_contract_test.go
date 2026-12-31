@@ -62,6 +62,7 @@ var responseFields = map[string][]string{
 	},
 	"POST /v1/remakes/source-people": {"status", "jobId"},
 	"GET /v1/open/briefing":          {"defaultModels"},
+	"GET /v1/canvas-projects/{id}":   {"version", "doc"},
 }
 
 // Cases the documented examples do not reach.
@@ -146,7 +147,7 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 		}
 		var data any = item
 		if strings.HasSuffix(r.URL.Path, "/episodes") && r.Method == http.MethodGet {
-			data = []any{map[string]any{"episodeNumber": 1}}
+			data = []any{map[string]any{"number": 1}}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": data})
 	}))

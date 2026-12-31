@@ -25,7 +25,12 @@
       "limit"
     ]
   },
-  "GET /v1/canvas-projects/{id}": {},
+  "GET /v1/canvas-projects/{id}": {
+    "response": [
+      "version",
+      "doc"
+    ]
+  },
   "GET /v1/characters": {
     "query": [
       "limit"
@@ -166,6 +171,7 @@
       "doc.edges": "array",
       "doc.edges[]": "object",
       "doc.edges[].data": "object",
+      "doc.edges[].data.draftHash": "any",
       "doc.edges[].data.draftKey": "any",
       "doc.edges[].id": "string",
       "doc.edges[].source": "string",
@@ -178,6 +184,7 @@
       "doc.nodes[].data": "object",
       "doc.nodes[].data.assetId": "any",
       "doc.nodes[].data.draftClientId": "any",
+      "doc.nodes[].data.draftHash": "any",
       "doc.nodes[].data.draftKey": "any",
       "doc.nodes[].data.draftRefAssetId": "any",
       "doc.nodes[].data.error": "any",
