@@ -345,7 +345,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				}
 			}
 
-			return a.emitSuccess(cmd.CommandPath(), profile, reqID, map[string]any{
+			diffResp := map[string]any{
 				"projectId":    projectID,
 				"dir":          workspace,
 				"episodeCount": len(episodes),
@@ -353,7 +353,11 @@ func (a *App) newDramaCmd() *cobra.Command {
 				"changes":      changes,
 				"pulled":       diffPull && !a.flags.DryRun,
 				"pulledFiles":  pulledFiles,
-			})
+			}
+			if summary := summarizeDramaContinuity(project, episodes); len(summary) > 0 {
+				diffResp["continuitySummary"] = summary
+			}
+			return a.emitSuccess(cmd.CommandPath(), profile, reqID, diffResp)
 		},
 	}
 	diffCmd.Flags().StringVar(&diffDir, "dir", ".", "Local drama workspace directory")
@@ -790,29 +794,54 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 	videoSpecCmd.Flags().StringVar(&specShotID, "shot", "", "Shot ID (required)")
 
 	var (
-		imgEpisode  int
-		imgSubject  string
-		imgPrompt   string
-		imgRes      string
-		imgRatio    string
-		imgRefs     []string
-		imgCacheKey string
-		imgExtra    string
-		imgNoWait   bool
-		imgTimeout  time.Duration
-		imgInterval time.Duration
+		imgEpisode        int
+		imgSubject        string
+		imgPrompt         string
+		imgRes            string
+		imgRatio          string
+		imgRefs           []string
+		imgCacheKey       string
+		imgCharLayout     string
+		imgSceneMultiView bool
+		imgExtra          string
+		imgNoWait         bool
+		imgTimeout        time.Duration
+		imgInterval       time.Duration
 	)
 	imageCmd := &cobra.Command{
 		Use:   "image <projectId>",
-		Short: "Submit a drama image job (character sheet / scene / shot keyframe) via POST .../jobs/image",
+		Short: "Submit a drama image job (character sheet, scene empty/2x2 multiview, or shot keyframe) via POST .../jobs/image",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(imgSubject) == "" || strings.TrimSpace(imgPrompt) == "" {
+			subject := strings.TrimSpace(imgSubject)
+			prompt := strings.TrimSpace(imgPrompt)
+			if subject == "" || prompt == "" {
 				return exitcode.InvalidArg("--subject and --prompt are required")
 			}
+			charLayout := strings.ToLower(strings.TrimSpace(imgCharLayout))
+			if charLayout != "" && imgSceneMultiView {
+				return exitcode.InvalidArg("--character-layout and --scene-multiview cannot be combined")
+			}
+			if imgSceneMultiView {
+				if imgEpisode > 0 {
+					return exitcode.InvalidArg("--scene-multiview targets project-level bible locations and cannot be combined with --episode")
+				}
+				var err error
+				subject, err = normalizeSceneMultiViewSubject(subject)
+				if err != nil {
+					return err
+				}
+			}
+			if charLayout != "" {
+				var err error
+				prompt, err = applyDramaCharacterLayoutHint(prompt, charLayout)
+				if err != nil {
+					return err
+				}
+			}
 			payload := map[string]any{
-				"subject": strings.TrimSpace(imgSubject),
-				"prompt":  imgPrompt,
+				"subject": subject,
+				"prompt":  prompt,
 			}
 			if imgEpisode > 0 {
 				payload["episodeNumber"] = imgEpisode
@@ -837,13 +866,15 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 				payload, imgNoWait, imgInterval, imgTimeout)
 		},
 	}
-	imageCmd.Flags().IntVar(&imgEpisode, "episode", 0, "Optional episode number")
-	imageCmd.Flags().StringVar(&imgSubject, "subject", "", "Job subject key (e.g. shot-01, char-hero) (required)")
+	imageCmd.Flags().IntVar(&imgEpisode, "episode", 0, "Optional episode number (omit for project-level bible character/location/L01:multiview slots)")
+	imageCmd.Flags().StringVar(&imgSubject, "subject", "", "Job subject key (e.g. C01, C01:face, L01, L01:multiview, or episode shot S01) (required)")
 	imageCmd.Flags().StringVar(&imgPrompt, "prompt", "", "Image generation prompt (required)")
 	imageCmd.Flags().StringVar(&imgRes, "resolution", "", "Optional image resolution (e.g. 1K, 2K)")
 	imageCmd.Flags().StringVar(&imgRatio, "aspect-ratio", "", "Optional aspect ratio (e.g. 9:16, 16:9)")
-	imageCmd.Flags().StringSliceVar(&imgRefs, "ref", nil, "Reference asset IDs (referenceAssetIds)")
+	imageCmd.Flags().StringSliceVar(&imgRefs, "ref", nil, "Reference asset IDs (referenceAssetIds; omitted L01:multiview automatically reuses location main image)")
 	imageCmd.Flags().StringVar(&imgCacheKey, "cache-key", "", "Optional cache key for idempotent reuse")
+	imageCmd.Flags().StringVar(&imgCharLayout, "character-layout", "", "Optional character casting sheet layout hint appended to prompt: dual_panel_60_40 | three_view | single_portrait | closeup_face")
+	imageCmd.Flags().BoolVar(&imgSceneMultiView, "scene-multiview", false, "Target the 2x2 scene multi-view slot (<locationId>:multiview) without overwriting the main location image")
 	imageCmd.Flags().StringVar(&imgExtra, "extra", "", "Additional JSON fields for SubmitImageJobRequest")
 	imageCmd.Flags().BoolVar(&imgNoWait, "no-wait", false, "Return immediately with jobId")
 	imageCmd.Flags().DurationVar(&imgTimeout, "timeout", 5*time.Minute, "Maximum wait duration")
@@ -1136,5 +1167,114 @@ func intFromAny(v any) int {
 		return n
 	default:
 		return 0
+	}
+}
+
+func normalizeSceneMultiViewSubject(subject string) (string, error) {
+	trimmed := strings.TrimSpace(subject)
+	if trimmed == "" {
+		return "", exitcode.InvalidArg("--subject is required")
+	}
+	if base, suffix, hasColon := strings.Cut(trimmed, ":"); hasColon {
+		if strings.TrimSpace(base) == "" || strings.ToLower(strings.TrimSpace(suffix)) != "multiview" {
+			return "", exitcode.InvalidArg("--scene-multiview requires a location subject like L01 or L01:multiview")
+		}
+		return strings.TrimSpace(base) + ":multiview", nil
+	}
+	return trimmed + ":multiview", nil
+}
+
+func applyDramaCharacterLayoutHint(prompt, layout string) (string, error) {
+	var hint string
+	switch layout {
+	case "dual_panel_60_40":
+		hint = "60/40 seamless split studio casting sheet on clean light gray backdrop with soft diffused natural lighting: left 60% shoulders-up front portrait locking facial features and hair, right 40% front full-body standing pose locking outfit and proportions, seamless hard stitch with no divider line, matte natural skin and authentic fabric texture"
+	case "three_view":
+		hint = "Three-view character turnaround sheet (front, side profile, back full-body) on clean studio backdrop with consistent outfit and proportions"
+	case "single_portrait":
+		hint = "Single front full-body character portrait on clean studio backdrop locking facial features, hairstyle, and outfit"
+	case "closeup_face":
+		hint = "High-detail front facial close-up portrait locking facial structure, eyes, skin texture, and hairstyle"
+	default:
+		return "", exitcode.InvalidArg("--character-layout must be one of dual_panel_60_40, three_view, single_portrait, closeup_face")
+	}
+	if strings.Contains(strings.ToLower(prompt), strings.ToLower(layout)) || strings.Contains(prompt, hint) {
+		return prompt, nil
+	}
+	return prompt + "\n" + hint, nil
+}
+
+// summarizeDramaContinuity counts additive #898/#899 continuity metadata across bible and storyboards.
+// Returns nil when none of the newer fields are present so legacy servers produce unchanged output.
+func summarizeDramaContinuity(project map[string]any, episodes []map[string]any) map[string]any {
+	multiViewLocations := 0
+	if bible, ok := project["bible"].(map[string]any); ok {
+		if locs, ok := bible["locations"].([]any); ok {
+			for _, raw := range locs {
+				loc, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if hasNonEmptyID(loc["multiViewImageAssetId"]) {
+					multiViewLocations++
+				}
+			}
+		}
+	}
+
+	spatialBibleCount := 0
+	cutBridgeShotCount := 0
+	preferredSceneViewShots := 0
+	for _, ep := range episodes {
+		board, ok := ep["storyboard"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if bibles, ok := board["spatialBibles"].([]any); ok {
+			spatialBibleCount += len(bibles)
+		}
+		if shots, ok := board["shots"].([]any); ok {
+			for _, raw := range shots {
+				shot, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				hasCutBridge := strFromAny(shot["entryState"]) != "" ||
+					strFromAny(shot["exitCue"]) != "" ||
+					strFromAny(shot["foregroundAnchor"]) != "" ||
+					strFromAny(shot["audioBridge"]) != ""
+				if hasCutBridge {
+					cutBridgeShotCount++
+				}
+				if strFromAny(shot["preferredSceneView"]) != "" {
+					preferredSceneViewShots++
+				}
+			}
+		}
+	}
+
+	if multiViewLocations == 0 && spatialBibleCount == 0 && cutBridgeShotCount == 0 && preferredSceneViewShots == 0 {
+		return nil
+	}
+	return map[string]any{
+		"spatialBibleCount":       spatialBibleCount,
+		"cutBridgeShotCount":      cutBridgeShotCount,
+		"preferredSceneViewShots": preferredSceneViewShots,
+		"multiViewLocationCount":  multiViewLocations,
+	}
+}
+
+func hasNonEmptyID(v any) bool {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val) != ""
+	case float64:
+		return val > 0
+	case int:
+		return val > 0
+	case int64:
+		return val > 0
+	default:
+		return false
 	}
 }

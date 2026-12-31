@@ -103,6 +103,7 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 	for name, content := range map[string]string{
 		"product.png": "\x89PNG\r\n\x1a\n", "ref.mp4": "video", "script.srt": "1\n00:00:00,000 --> 00:00:01,000\nhi\n",
 		"script.txt": "hi", "canvas.json": `{"nodes":[],"edges":[]}`, "story/ep1.md": "# 1\n",
+		"storyboard-draft.json": `{"groups":[{"client_id":"ep1","title":"Ep1","nodes":[{"client_id":"s1","type":"video","title":"Shot 1","prompt":"Push in on @Image 1","aspect_ratio":"16:9","duration_seconds":5,"references":["1001"]}]}]}`,
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			t.Fatal(err)
@@ -135,7 +136,9 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 		}
 		sent = append(sent, req)
 		item := map[string]any{
-			"id": "1", "taskId": "1", "jobId": "1", "assetId": "1", "status": "SUCCEEDED", "result": map[string]any{"assetId": "1"},
+			"id": "1", "taskId": "1", "jobId": "1", "assetId": "1", "status": "SUCCEEDED", "version": 1,
+			"doc":       map[string]any{"nodes": []any{}, "edges": []any{}},
+			"result":    map[string]any{"assetId": "1"},
 			"uploadUrl": srv.URL + "/upload", "downloadUrl": srv.URL + "/file", "url": srv.URL + "/file", "storageKey": "k", "method": "PUT",
 			"defaultModels": map[string]string{"image": "m", "video": "m"},
 			"models":        []any{map[string]any{"code": "m", "limits": map[string]any{"maskEdit": true, "maxReferenceImages": 9}}},

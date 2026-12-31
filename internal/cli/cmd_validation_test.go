@@ -229,6 +229,7 @@ func TestWorkflowCanvasDramaValidation(t *testing.T) {
 		{name: "pdp generate missing plan", args: []string{"pdp", "generate"}},
 		{name: "canvas create missing name", args: []string{"canvas", "create"}},
 		{name: "canvas sync invalid mode", args: []string{"canvas", "sync", "cv-1", "--mode", "merge"}},
+		{name: "canvas draft missing input", args: []string{"canvas", "draft", "cv-1"}},
 		{name: "drama init missing title", args: []string{"drama", "init", "--dir", t.TempDir()}},
 		{name: "drama source missing text", args: []string{"drama", "source-register"}},
 		{name: "drama compose missing clips", args: []string{"drama", "compose", "dr-1", "--episode", "1"}},

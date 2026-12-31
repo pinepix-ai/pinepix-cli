@@ -41,7 +41,7 @@ Use the `pinepix` single-binary CLI with `--output json` for every command. `std
 ## References & Companion Skills (Load Only When Needed)
 
 - Authentication, headless Linux `PINEPIX_API_KEY` / `PINEPIX_CREDENTIAL_STORAGE=file`, multi-profile management: [`references/auth-and-safety.md`](references/auth-and-safety.md)
-- Video batching, voice dub/replace, FlowCanvas sync, team space: [`references/workflows.md`](references/workflows.md)
-- Multi-shot script-to-video continuity (shot breakdown, keyframe-first, tail-frame handoff, voice anchoring, FFmpeg loudnorm concat): [`references/video-continuity.md`](references/video-continuity.md) — **load before planning or generating any 2+ shot video sequence**
+- Video batching, voice dub/replace, zero-credit FlowCanvas draft layout (`canvas draft`), FlowCanvas sync, team space: [`references/workflows.md`](references/workflows.md)
+- Multi-shot script-to-video continuity (60/40 casting sheets, 5-point stage empty shots, `2×2` scene multi-view, 180° SpatialBible + Cut Bridge, keyframe-first, tail-frame handoff, voice anchoring, FFmpeg loudnorm concat): [`references/video-continuity.md`](references/video-continuity.md) — **load before planning or generating any 2+ shot video sequence**
 - E-commerce & growth pipelines (Remake / Translate / PDP): companion skill `pinepix-commerce`
 - Multi-episode drama Markdown/JSON sync & shot production: companion skill `pinepix-drama`

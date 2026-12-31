@@ -42,7 +42,7 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
    ```bash
    pinepix drama diff <projectId> --dir ./my-drama --pull --output json
    ```
-   Review and edit `cast/bible.json`, `story/episode-XX.json`, and `shots/episode-XX.json` (each JSON snapshot retains optimistic-lock `version`).
+   Review and edit `cast/bible.json`, `story/episode-XX.json`, and `shots/episode-XX.json` (each JSON snapshot retains optimistic-lock `version` and losslessly preserves `locations[].multiViewImageAssetId`, `storyboard.spatialBibles`, and per-shot `entryState` / `exitCue` / `foregroundAnchor` / `audioBridge` / `preferredSceneView`; when present, `drama diff` summarizes their counts in `.data.continuitySummary`).
 4. **Push reviewed local JSON edits back with optimistic locking**:
    - Preview first with `--dry-run` (check `.data.skipped` for any file missing `version`):
      ```bash
@@ -55,9 +55,13 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
    - A quoted item with `existingJobId` matched an earlier job by `cacheKey` and costs 0. If its `existingJobStatus` is `FAILED` or `CANCELLED`, use a new `cacheKey` to generate again.
    - Pass `--credit-ceiling <n>` once the user has approved an amount for that job.
    - On exit `10`, show `error.details` to the user, then retry the same command with the approved `--credit-ceiling` and the returned `--idempotency-key`.
-6. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:
-   For multi-shot continuity rules (1 shot = 1 clip = 1 speaker, 180° axis locking, keyframe-first before video, serial tail-frame handoff, voice `--ref-audio` anchoring, `<= 3` ref images, and FFmpeg loudnorm concat when assembling locally), follow `references/video-continuity.md` in the `pinepix` skill. Always inspect `drama shot video-spec` first so per-shot isolated character/scene/audio references are reused consistently.
+6. **Produce shot assets (character sheets, `2×2` scene multiview, image, TTS, video, lipsync, transcribe)**:
+   For multi-shot continuity rules (60/40 casting sheets, 5-point empty locations, `2×2` `L01:multiview`, 180° SpatialBible + Cut Bridge, 1 shot = 1 clip = 1 speaker, keyframe-first before video, serial tail-frame handoff, voice `--ref-audio` anchoring, `<= 3` ref images, and FFmpeg loudnorm concat when assembling locally), follow `references/video-continuity.md` in the `pinepix` skill. If the user prefers to inspect shots visually before spending video credits, lay out zero-credit draft cards on a FlowCanvas via `pinepix canvas draft <canvasProjectId> --input ./storyboard-draft.json --idempotency-key <key> --output json`. Always inspect `drama shot video-spec` first so per-shot isolated character/scene/audio references are reused consistently.
    ```bash
+   # Project-level casting sheet (60/40 seamless split) & 2x2 scene multi-view (omit --episode)
+   pinepix drama shot image <projectId> --subject C01 --character-layout dual_panel_60_40 --prompt "..." --no-wait --output json
+   pinepix drama shot image <projectId> --subject L01 --scene-multiview --prompt "2x2 four-view reference sheet ..." --no-wait --output json
+
    pinepix drama shots <projectId> --episode 1 --output json
    pinepix drama shot video-spec <projectId> --episode 1 --shot S01 --output json
    pinepix drama shot image <projectId> --episode 1 --subject S01 --prompt "..." --no-wait --output json
