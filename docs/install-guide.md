@@ -11,7 +11,7 @@
 
 ## 第 1 步 安装 CLI 与 Agent Skills
 
-先检查本机是否已安装 `pinepix`（`pinepix version`）。若未安装或需要升级（有新版本时 CLI 会在 `stderr` 提示），按当前操作系统执行对应命令（安装脚本会自动安装 `pinepix` 二进制并链接官方 Agent Skills）：
+先检查本机是否已安装 `pinepix`（`pinepix version --check`）。若已安装但非最新版，征得用户同意后可直接运行 `pinepix upgrade --yes --output json` 自动完成校验升级并刷新 Skills；若尚未安装（或旧版本不支持 `upgrade` 命令），按当前操作系统执行对应命令（安装脚本会自动安装 `pinepix` 二进制并链接官方 Agent Skills）：
 
 ### macOS / Linux
 

@@ -30,21 +30,24 @@ const (
 	HeaderHostPlatform   = "X-Agent-Host"
 	HeaderTaskKey        = "X-Pinepix-Task"
 	HeaderTaskBudget     = "X-Task-Credit-Budget"
+	HeaderCLILatest      = "X-Pinepix-Cli-Latest"
+	HeaderCLIMin         = "X-Pinepix-Cli-Min"
 )
 
 type AuthProvider func(ctx context.Context) (string, error)
 type UnauthorizedRefresher func(ctx context.Context) (newToken string, refreshed bool, err error)
 
 type Client struct {
-	BaseURL        string
-	HTTPClient     *http.Client
-	UploadClient   *http.Client
-	UserAgent      string
-	HostPlatform   string
-	TaskKey        string
-	TaskBudget     *int64 // caps the total credits of all jobs under TaskKey
-	AuthProvider   AuthProvider
-	OnUnauthorized UnauthorizedRefresher
+	BaseURL             string
+	HTTPClient          *http.Client
+	UploadClient        *http.Client
+	UserAgent           string
+	HostPlatform        string
+	TaskKey             string
+	TaskBudget          *int64 // caps the total credits of all jobs under TaskKey
+	AuthProvider        AuthProvider
+	OnUnauthorized      UnauthorizedRefresher
+	OnServerVersionHint func(latest, min string)
 
 	taskBudgetConfirmed bool
 }
@@ -60,9 +63,11 @@ type RequestOptions struct {
 }
 
 type ResponseMeta struct {
-	StatusCode int
-	RequestID  string
-	TaskBudget string // echoed by servers that enforce X-Task-Credit-Budget
+	StatusCode    int
+	RequestID     string
+	TaskBudget    string // echoed by servers that enforce X-Task-Credit-Budget
+	LatestCLIVer  string // advertised by servers via X-Pinepix-Cli-Latest
+	MinCLIVersion string // advertised by servers via X-Pinepix-Cli-Min
 }
 
 func NewClient(baseURL string) *Client {
@@ -150,10 +155,17 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, o
 	}
 
 	serverReqID := resolveResponseRequestID(resp.Header.Get(HeaderRequestID), bodyBytes, reqID)
+	serverLatest := strings.TrimSpace(resp.Header.Get(HeaderCLILatest))
+	serverMin := strings.TrimSpace(resp.Header.Get(HeaderCLIMin))
+	if c.OnServerVersionHint != nil && (serverLatest != "" || serverMin != "") {
+		c.OnServerVersionHint(serverLatest, serverMin)
+	}
 	meta := &ResponseMeta{
-		StatusCode: resp.StatusCode,
-		RequestID:  serverReqID,
-		TaskBudget: resp.Header.Get(HeaderTaskBudget),
+		StatusCode:    resp.StatusCode,
+		RequestID:     serverReqID,
+		TaskBudget:    resp.Header.Get(HeaderTaskBudget),
+		LatestCLIVer:  serverLatest,
+		MinCLIVersion: serverMin,
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -367,7 +379,7 @@ func mapHTTPError(status int, body []byte, requestID string) error {
 	switch errCode {
 	case "CREDIT_APPROVAL_REQUIRED", "TASK_BUDGET_EXCEEDED", "CONFIRMATION_REQUIRED":
 		return exitcode.ConfirmationError(errCode, msg, details, requestID)
-	case "CREDIT_INSUFFICIENT", "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_FEATURE_NOT_INCLUDED", "PLAN_UPGRADE_REQUIRED", "ACCOUNT_DISABLED", "POLICY_BLOCKED", "FORBIDDEN":
+	case "CREDIT_INSUFFICIENT", "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_FEATURE_NOT_INCLUDED", "PLAN_UPGRADE_REQUIRED", "ACCOUNT_DISABLED", "POLICY_BLOCKED", "FORBIDDEN", "CLI_UPGRADE_REQUIRED":
 		return exitcode.PolicyError(errCode, msg, details, requestID)
 	case "AUTH_REQUIRED", "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REVOKED", "INVALID_API_KEY", "DEVICE_CODE_EXPIRED", "DEVICE_AUTHORIZATION_DENIED":
 		return exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID)
@@ -384,6 +396,11 @@ func mapHTTPError(status int, body []byte, requestID string) error {
 	case http.StatusPaymentRequired, http.StatusForbidden:
 		if errCode == "" {
 			errCode = "POLICY_BLOCKED"
+		}
+		return exitcode.PolicyError(errCode, msg, details, requestID)
+	case http.StatusUpgradeRequired:
+		if errCode == "" {
+			errCode = "CLI_UPGRADE_REQUIRED"
 		}
 		return exitcode.PolicyError(errCode, msg, details, requestID)
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:

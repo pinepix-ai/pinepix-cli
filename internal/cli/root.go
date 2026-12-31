@@ -70,6 +70,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 	// Register command tree aligned with Issue #460.
 	root.AddCommand(
 		a.newVersionCmd(),
+		a.newUpgradeCmd(),
 		a.newBriefingCmd(),
 		a.newSchemaCmd(),
 		a.newAuthCmd(),
@@ -104,6 +105,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 
 // Execute runs the CLI with args and returns the semantic exit code.
 func (a *App) Execute(ctx context.Context, args []string) int {
+	a.suppressUpdateNotice = false
 	root := a.NewRootCmd()
 	root.SetArgs(args)
 	defer a.startUpdateCheck(ctx, args)()
@@ -136,6 +138,7 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 		Profile: a.flags.Profile,
 		Command: cmdPath,
 		DryRun:  a.flags.DryRun,
+		Update:  a.currentUpdateNotice(),
 	})
 	return exitcode.CodeOf(err)
 }
@@ -144,22 +147,25 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 // function prints the notice on stderr, at most once per check interval.
 func (a *App) startUpdateCheck(ctx context.Context, args []string) func() {
 	a.updateResult = func() update.Result { return update.Result{} }
-	// Shell completion runs on every Tab press and must stay silent.
-	if a.Updates == nil || (len(args) > 0 && (args[0] == "completion" || strings.HasPrefix(args[0], "__complete"))) {
+	// Shell completion must stay silent; upgrade performs its own live lookup.
+	if a.Updates == nil || (len(args) > 0 && (args[0] == "completion" || strings.HasPrefix(args[0], "__complete") || args[0] == "upgrade" || args[0] == "update")) {
 		return func() {}
 	}
 	ch := make(chan update.Result, 1)
 	go func() { ch <- a.Updates.Check(ctx) }()
 	a.updateResult = sync.OnceValue(func() update.Result { return <-ch })
 	return func() {
+		if a.suppressUpdateNotice {
+			return
+		}
 		if r := a.updateResult(); r.Fresh {
-			_, _ = fmt.Fprintln(a.ErrOut, upgradeHint(a.Updates.Current, r.Latest))
+			_, _ = fmt.Fprintln(a.ErrOut, upgradeHint(a.currentVersion(), r.Latest))
 		}
 	}
 }
 
 func upgradeHint(current, latest string) string {
-	return fmt.Sprintf("pinepix %s is available (installed: %s). Upgrade: %s", latest, current, update.InstallCommand())
+	return fmt.Sprintf("pinepix %s is available (installed: %s). Upgrade: %s (or %s)", latest, current, update.UpgradeCommand(), update.InstallCommand())
 }
 
 // rejectUnknownSubcommands makes command groups fail on unknown subcommands.

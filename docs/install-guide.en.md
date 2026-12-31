@@ -11,7 +11,7 @@ These steps are written for AI Agents. Step 2 requires the user to confirm autho
 
 ## Step 1: Install CLI & Official Agent Skills
 
-First check whether `pinepix` is already installed (`pinepix version`). If missing or outdated (the CLI reports new versions on `stderr`), run the installer for the current OS (it installs the `pinepix` binary and automatically links the official Pine Pix Agent Skills):
+First check whether `pinepix` is already installed (`pinepix version --check`). If an older version is installed, ask the user for confirmation and run `pinepix upgrade --yes --output json` to verify SHA-256, upgrade the binary, and refresh official skills; if missing (or an older build lacks `pinepix upgrade`), run the installer for the current OS (it installs the `pinepix` binary and automatically links the official Pine Pix Agent Skills):
 
 ### macOS / Linux
 
