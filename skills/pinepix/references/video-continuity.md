@@ -22,7 +22,27 @@ Do not blindly feed the previous clip's tail frame into every next shot—forcin
 | **Mode C: Voice & Atmosphere Lock** | Every dialogue shot (voice) and same-scene reverse shots (ambient motion/lighting) | Create or extract one clean **3–5s voice sample per speaking character** (`pinepix voice tts` or extracted from shot 1) and `media stage` once. Pass `--ref-audio <voiceId>=VOICE_CLONE` on every shot where that character speaks. Optionally pass the scene's anchor video as `--ref-video` on follow-up reverse angles alongside their Mode A keyframe `--ref`. | Parallel after anchor shot finishes |
 | **Mode D: Flashback / Location Isolation** | Cross-time or cross-location cuts (e.g., dusk gate → sunny courtyard) | Omit previous tail frames and previous `--ref-video` so dusk color cast does not bleed into daylight. Bridge with a **Match Cut** on a shared prop (generate the new scene's opening keyframe around the same prop angle) plus a 0.25s audio bridge or breath beat in `ffmpeg`. | **Fully parallel** across scenes |
 
-## 3. Hard Shot, Prompt & Asset Rules
+## 3. Pre-Production Visual Anchors & Spatial Continuity (Server #898 / #899 Alignment)
+
+Before generating shots, establish consistent casting, stage, and spatial contracts so reverse shots and angle jumps never drift:
+
+1. **60/40 seamless character casting sheets (`dual_panel_60_40`, default)**: generate each core character (keep main cast `<= 6`) on a clean light-gray studio backdrop with soft diffused natural light—**left 60%** shoulders-up front portrait locking facial features & hair, **right 40%** front full-body standing pose locking outfit & proportions, hard-stitched with no visible divider line, matte natural skin and authentic fabric texture. In `pinepix drama`, pass `--character-layout dual_panel_60_40` on `pinepix drama shot image <projectId> --subject C01 ...` (omit `--episode`; also supports `three_view`, `single_portrait`, `closeup_face`).
+2. **5-point stage empty-location shots**: every scene master backdrop (`L01`) must be a 100% photorealistic **empty** location (no characters) anchored across five spatial dimensions: **screen-left anchor**, **center corridor / landmark clearing**, **screen-right anchor**, **overhead light source / canopy**, and **deep background recession**.
+3. **`2×2` Scene Multi-View reference sheet (`L01:multiview`)**: once a location's main empty shot exists and the episode uses low-angle, high-angle, wide blocking, or detail close-ups, generate its `2×2` four-view sheet into the isolated `<locationId>:multiview` slot (writes `locations[].multiViewImageAssetId` without overwriting `imageAssetId`; omitting `--ref` lets the server reuse the main empty shot automatically):
+   ```bash
+   pinepix drama shot image <projectId> --subject L01 --scene-multiview \
+     --prompt "2x2 four-view architectural continuity sheet matching the main courtyard: eye-level medium, low-angle upward, close-up material detail, high-angle wide overview" \
+     --resolution 2K --aspect-ratio 16:9 --no-wait --output json
+   ```
+4. **180° SpatialBible + per-shot Cut Bridge**: for every scene in `storyboard.spatialBibles[]`, lock `cameraSide`, `screenLeftAnchor`, `centerLandmark`, `screenRightAnchor`, and `characterPlacements[].{characterId, screenSide, facing, handProps}`. On every shot, fill the 5 continuity bridge fields so `drama diff` / `drama push` and the server's `video-spec` assembler preserve seamless edits:
+   - `entryState`: exact opening frame handoff from the previous shot's tail (posture, eyeline, prop position).
+   - `exitCue`: match-on-action or hard-cut trigger at the end of the shot.
+   - `foregroundAnchor`: foreground occlusion / over-the-shoulder framing element (`""` if none).
+   - `audioBridge`: J-cut / L-cut ambient sound or dialogue overlap across the cut (`""` if none).
+   - `preferredSceneView`: `main` | `eye_level` | `low_angle` | `detail` | `high_angle` (lets the server auto-route `L01:multiview` when helpful).
+5. **Draft-first review on FlowCanvas (0 credits)**: before spending video credits on a full multi-shot batch, push your planned shots and `@图片N`/`@Image N` references as idle draft cards via `pinepix canvas draft <projectId> --input ./storyboard-draft.json --idempotency-key <key> --output json` and share `.data.canvas_url` so the user can review prompts, refs, and grouping in the web canvas first.
+
+## 4. Hard Shot, Prompt & Asset Rules
 
 1. **One shot, one clip, one speaker**: default to **1 continuous camera shot**, **1 visible action arc**, and **at most 1 speaking character** per `video run`. Keep prompts free of multi-cut shot lists (never pack `>= 3` text cuts into one clip—models either flash-cut sub-second shots or collapse them into one awkward take). Split monologues longer than 6 seconds into speaking shot + listener reaction/insert + reverse close-up.
 2. **Prevent animal/prop lip-sync bleed**: whenever a non-speaking subject (animal, object, silent bystander) is on screen while off-screen dialogue plays, explicitly state in the prompt that the on-screen subject keeps its mouth closed and still—or generate a silent clip and mix the dialogue audio later in `ffmpeg`.
@@ -30,7 +50,7 @@ Do not blindly feed the previous clip's tail frame into every next shot—forcin
 4. **Cap `--ref` images at 3 (hard max 4)**: only pass assets visibly present in *that* shot (keyframe + active characters/props). Stuffing 6–10 cast/world sheets into a single call degrades hybrid or complex designs (e.g., mechanical vehicles reverting to animals, weapons morphing). For complex hybrid assets shown full-body, lock the key detail directly inside the shot's opening keyframe image, or frame medium/close-up to hide drift-prone limbs.
 5. **Lock a 180° axis table before rendering**: write down left/right screen placement, facing direction, and background landmark per character for each scene so reverse shots never flip the background behind the wrong character.
 
-## 4. Local FFmpeg Helpers (Tail Frame & Loudnorm Concat)
+## 5. Local FFmpeg Helpers (Tail Frame & Loudnorm Concat)
 
 Different duration tiers on the same video model can return mixed timebases (e.g., `24fps/32kHz` vs `60fps-timebase/44.1kHz`) with **8–16 dB loudness jumps** between clips. Never raw-concat clips with `-c copy` alone.
 
