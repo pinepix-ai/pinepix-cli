@@ -2,7 +2,12 @@
 
 Follow this playbook whenever generating **2 or more shots** that must cut together as a continuous scene, short drama, or narrative clip with `pinepix video run` (or `pinepix drama shot video`).
 
-## 1. Know the Real API Mode Split (Frames vs References)
+## 1. Lock Visual Style & Master Frame Before Batching
+
+1. **Confirm the visual brief first**: complete the visual brief gate from the `pinepix` skill (visual style, aspect ratio, and per-character voice strategy) before generating any keyframes or clips. When a virtual/cartoon IP or mascot appears with humans and the user chooses **live-action with a CG character**, state real-world photography cues for the humans and set (natural skin texture, real camera optics and lighting) while isolating the stylized/3D material to the IP character alone—otherwise cartoon reference images pull the entire frame toward anime.
+2. **Get a look-dev sign-off before batching**: generate **1 Master Frame** (or the opening cast/scene keyframe) first, share the local file path with the user, and wait for explicit approval of the visual style and character look before deriving the remaining keyframes or batch-submitting `video run`.
+
+## 2. Know the Real API Mode Split (Frames vs References)
 
 Pine Pix enforces two mutually exclusive video-generation modes across all models:
 
@@ -11,18 +16,18 @@ Pine Pix enforces two mutually exclusive video-generation modes across all model
 
 > When passing `--ref-audio`, include at least one `--ref` image or `--ref-video` so upstream providers that reject audio-only requests accept the payload.
 
-## 2. Choose the Right Handoff Mode Per Cut
+## 3. Choose the Right Handoff Mode Per Cut
 
 Do not blindly feed the previous clip's tail frame into every next shot—forcing a tail frame across an angle change causes warped motion. Route every cut by shot relationship:
 
 | Cut Type | When to Use | Exact Orchestration | Parallelism |
 | :--- | :--- | :--- | :--- |
-| **Mode A: Keyframe-First References** (default, ~70% of shots) | Same scene, new angle / shot-reverse-shot / framing jump | 1. Generate one **Master Frame** (`image run`) locking the 180° axis (who stands left/right, landmark direction, lighting/color temperature). 2. Derive each shot's opening keyframe via `image edit` / `image run` from the Master Frame. 3. Review all keyframes for axis & prop consistency, then call `video run` with the shot keyframe as **first `--ref`** (`@Image 1` anchors opening composition) + `<= 2` extra `--ref` + speaker `--ref-audio`. | Keyframes sequential/reviewed; videos **fully parallel** |
+| **Mode A: Keyframe-First References** (default, ~70% of shots) | Same scene, new angle / shot-reverse-shot / framing jump | 1. Generate one **Master Frame** (`image run`) locking the confirmed visual style and 180° axis (who stands left/right, landmark direction, lighting/color temperature), and confirm the look with the user. 2. Derive each shot's opening keyframe via `image edit` / `image run` from the Master Frame. 3. Review all keyframes for style, axis & prop consistency, then call `video run` with the shot keyframe as **first `--ref`** (`@Image 1` anchors opening composition) + `<= 2` extra `--ref` + speaker `--ref-audio`. | Keyframes sequential/reviewed; videos **fully parallel** |
 | **Mode B: Serial Tail-Frame Handoff** | Continuous physical/prop state change on the same beat (kneeling → standing, empty hand → raising prop, gesture continuation) | Wait for shot N to finish → extract the **2nd-to-last or 3rd-to-last clear frame** via `ffmpeg` → `pinepix media stage tail.png`. If the next shot has dialogue or needs character/prop refs, pass `tail.png` as **first `--ref`** (prompt: continue directly from `@Image 1`) + speaker `--ref-audio`. If it is a pure silent visual transition, `image edit` `tail.png` into the exact end pose and run Frames mode (`--first-frame <tailId> --last-frame <endId>`, no `--ref*`). | **Strictly serial** across the handoff |
 | **Mode C: Voice & Atmosphere Lock** | Every dialogue shot (voice) and same-scene reverse shots (ambient motion/lighting) | Create or extract one clean **3–5s voice sample per speaking character** (`pinepix voice tts` or extracted from shot 1) and `media stage` once. Pass `--ref-audio <voiceId>=VOICE_CLONE` on every shot where that character speaks. Optionally pass the scene's anchor video as `--ref-video` on follow-up reverse angles alongside their Mode A keyframe `--ref`. | Parallel after anchor shot finishes |
 | **Mode D: Flashback / Location Isolation** | Cross-time or cross-location cuts (e.g., dusk gate → sunny courtyard) | Omit previous tail frames and previous `--ref-video` so dusk color cast does not bleed into daylight. Bridge with a **Match Cut** on a shared prop (generate the new scene's opening keyframe around the same prop angle) plus a 0.25s audio bridge or breath beat in `ffmpeg`. | **Fully parallel** across scenes |
 
-## 3. Hard Shot, Prompt & Asset Rules
+## 4. Hard Shot, Prompt & Asset Rules
 
 1. **One shot, one clip, one speaker**: default to **1 continuous camera shot**, **1 visible action arc**, and **at most 1 speaking character** per `video run`. Keep prompts free of multi-cut shot lists (never pack `>= 3` text cuts into one clip—models either flash-cut sub-second shots or collapse them into one awkward take). Split monologues longer than 6 seconds into speaking shot + listener reaction/insert + reverse close-up.
 2. **Prevent animal/prop lip-sync bleed**: whenever a non-speaking subject (animal, object, silent bystander) is on screen while off-screen dialogue plays, explicitly state in the prompt that the on-screen subject keeps its mouth closed and still—or generate a silent clip and mix the dialogue audio later in `ffmpeg`.
@@ -30,7 +35,7 @@ Do not blindly feed the previous clip's tail frame into every next shot—forcin
 4. **Cap `--ref` images at 3 (hard max 4)**: only pass assets visibly present in *that* shot (keyframe + active characters/props). Stuffing 6–10 cast/world sheets into a single call degrades hybrid or complex designs (e.g., mechanical vehicles reverting to animals, weapons morphing). For complex hybrid assets shown full-body, lock the key detail directly inside the shot's opening keyframe image, or frame medium/close-up to hide drift-prone limbs.
 5. **Lock a 180° axis table before rendering**: write down left/right screen placement, facing direction, and background landmark per character for each scene so reverse shots never flip the background behind the wrong character.
 
-## 4. Local FFmpeg Helpers (Tail Frame & Loudnorm Concat)
+## 5. Local FFmpeg Helpers (Tail Frame & Loudnorm Concat)
 
 Different duration tiers on the same video model can return mixed timebases (e.g., `24fps/32kHz` vs `60fps-timebase/44.1kHz`) with **8–16 dB loudness jumps** between clips. Never raw-concat clips with `-c copy` alone.
 

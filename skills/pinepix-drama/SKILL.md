@@ -1,15 +1,16 @@
 ---
 name: pinepix-drama
 description: >-
-  Manage multi-episode AI drama and comic-drama workspaces using local Markdown
-  and JSON files as source of truth synced with Pine Pix (/v1/drama): scaffold
-  workspaces, register scripts, diff and push bible/script/storyboard edits,
-  produce shots with per-step billing, and export finished episodes.
+  Manage multi-episode live-action, animated/comic-drama, and hybrid video
+  workspaces using local Markdown and JSON files as source of truth synced with
+  Pine Pix (/v1/drama): lock visual style, scaffold workspaces, register scripts,
+  diff and push bible/script/storyboard edits, produce shots with per-step
+  billing, and export finished episodes.
 ---
 
 # Pine Pix Drama Workspace Skill
 
-Use this skill for multi-episode drama / comic-drama production with `pinepix drama` (`--output json` always).
+Use this skill for multi-episode video drama production (live-action, animated/comic-drama, or live-action + CG hybrid) with `pinepix drama` (`--output json` always).
 
 ## Local Source-of-Truth Layout
 
@@ -23,14 +24,17 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
 
 ## Standard Drama End-to-End Loop
 
-1. **Register local script source and create the remote project**:
+1. **Lock visual brief before creating the project**: follow the `pinepix` skill visual brief gate—confirm any unspecified **visual style** (live-action photorealistic / 3D animated / 2D anime / live-action + CG hybrid when a virtual IP joins human actors), **aspect ratio** (`9:16` / `16:9` / `1:1`), episode duration, and language before calling `drama create`. Wait for the user's explicit reply rather than assuming an animated/comic-drama look.
+2. **Register local script source and create the remote project** (pass the confirmed visual style and aspect ratio via `--settings` so remote bible/script/storyboard generation inherits them):
    ```bash
    pinepix drama source-register --file ./my-drama/story/raw.md --output json
    pinepix drama create --title "My Drama" --kind STORY --source-type SCRIPT \
-     --source-file-id <sourceFileId> --output json
+     --source-file-id <sourceFileId> \
+     --settings '{"aspectRatio":"9:16","sourceInstructions":"Visual style: photorealistic live-action ..."}' \
+     --output json
    ```
    (Use `--source-type IDEA --source-text "..."` if starting from an outline without registering a script file.)
-2. **Generate planning artifacts remotely (or skip if editing existing ones)**:
+3. **Generate planning artifacts remotely (or skip if editing existing ones)**:
    ```bash
    pinepix drama generate bible <projectId> --no-wait --output json
    pinepix drama generate script <projectId> --episode 1 --no-wait --output json
@@ -38,25 +42,25 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
    ```
    Follow each `jobId` with `pinepix job watch <jobId> --output json`.
    Add an episode with `pinepix drama episode add <projectId> --output json`. If the result is unknown (network error or timeout), check `pinepix drama shots <projectId>` before retrying, because each call adds another episode. Only the last episode can be deleted: `pinepix drama episode delete <projectId> --episode <n> --yes --output json`, after the user agrees.
-3. **Pull or diff remote JSON snapshots locally**:
+4. **Pull or diff remote JSON snapshots locally**:
    ```bash
    pinepix drama diff <projectId> --dir ./my-drama --pull --output json
    ```
-   Review and edit `cast/bible.json`, `story/episode-XX.json`, and `shots/episode-XX.json` (each JSON snapshot retains optimistic-lock `version`).
-4. **Push reviewed local JSON edits back with optimistic locking**:
+   Review and edit `cast/bible.json` (verify `visualStyle` and every character/location `imagePrompt` match the user-confirmed style before rendering), `story/episode-XX.json`, and `shots/episode-XX.json` (each JSON snapshot retains optimistic-lock `version`).
+5. **Push reviewed local JSON edits back with optimistic locking**:
    - Preview first with `--dry-run` (check `.data.skipped` for any file missing `version`):
      ```bash
      pinepix drama push <projectId> --dir ./my-drama --dry-run --output json
      pinepix drama push <projectId> --dir ./my-drama --output json
      ```
-5. **Control spending per step**: every `drama generate`, `drama shot`, and `drama compose` job is billed on its own; there is no phase budget to confirm first.
+6. **Control spending per step**: every `drama generate`, `drama shot`, and `drama compose` job is billed on its own; there is no phase budget to confirm first.
    - Quote planning steps first with `pinepix drama quote <projectId> --step script,storyboard --episode 1 --output json`.
    - Quote shot or compose jobs by running the submit command with `--dry-run`, wrapping its `.data.payload` under the job type, and passing the array: `pinepix drama quote <projectId> --jobs '[{"image":{...}},{"video":{...}}]' --output json`. Show the user `.data.totalCredits`.
    - A quoted item with `existingJobId` matched an earlier job by `cacheKey` and costs 0. If its `existingJobStatus` is `FAILED` or `CANCELLED`, use a new `cacheKey` to generate again.
    - Pass `--credit-ceiling <n>` once the user has approved an amount for that job.
    - On exit `10`, show `error.details` to the user, then retry the same command with the approved `--credit-ceiling` and the returned `--idempotency-key`.
-6. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:
-   For multi-shot continuity rules (1 shot = 1 clip = 1 speaker, 180° axis locking, keyframe-first before video, serial tail-frame handoff, voice `--ref-audio` anchoring, `<= 3` ref images, and FFmpeg loudnorm concat when assembling locally), follow `references/video-continuity.md` in the `pinepix` skill. Always inspect `drama shot video-spec` first so per-shot isolated character/scene/audio references are reused consistently.
+7. **Produce shot assets (image, TTS, video, lipsync, transcribe)**:
+   For multi-shot continuity rules (visual style & Master Frame look-dev sign-off before batching, 1 shot = 1 clip = 1 speaker, 180° axis locking, keyframe-first before video, serial tail-frame handoff, voice `--ref-audio` anchoring, `<= 3` ref images, and FFmpeg loudnorm concat when assembling locally), follow `references/video-continuity.md` in the `pinepix` skill. Always inspect `drama shot video-spec` first so per-shot isolated character/scene/audio references are reused consistently.
    ```bash
    pinepix drama shots <projectId> --episode 1 --output json
    pinepix drama shot video-spec <projectId> --episode 1 --shot S01 --output json
@@ -67,7 +71,7 @@ Scaffold a workspace with `pinepix drama init --dir ./my-drama --title "My Drama
    pinepix drama shot lipsync <projectId> --episode 1 --subject S01 --video <vidId> --audio <audId> --duration 4.5 --no-wait --output json
    pinepix drama shot transcribe <projectId> --episode 1 --subject S01 --video <vidId> --duration 5 --no-wait --output json
    ```
-7. **Compose episode MP4 or export Jianying Pro / CapCut draft**:
+8. **Compose episode MP4 or export Jianying Pro / CapCut draft**:
    Write `ExportClip` array JSON to a file (fields: `videoAssetId`, optional `audioAssetId`, `durationSeconds`, `offsetSeconds`, `dialogue`, `nativeAudio`, `subtitleSegments: [{startSeconds, endSeconds, text}]`) and run:
    ```bash
    pinepix drama compose <projectId> --episode 1 --clips-file ./my-drama/out/ep01-clips.json \
