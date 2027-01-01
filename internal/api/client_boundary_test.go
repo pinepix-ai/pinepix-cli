@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -258,5 +259,60 @@ func TestLogoutDeviceEmptyRefreshIsNoop(t *testing.T) {
 	c := NewClient("http://example.invalid")
 	if err := c.LogoutDevice(context.Background(), "  "); err != nil {
 		t.Fatalf("empty refresh token logout must be no-op, got %v", err)
+	}
+}
+
+func TestConcurrentTaskBudgetConfirmationNoDataRace(t *testing.T) {
+	const workers = 8
+	var briefingHits atomic.Int32
+	var writeHits atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/open/briefing":
+			briefingHits.Add(1)
+			w.Header().Set(HeaderTaskBudget, r.Header.Get(HeaderTaskBudget))
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{}})
+		case "/v1/write":
+			writeHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{"ok": true}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	budget := int64(100)
+	c := NewClient(srv.URL)
+	c.TaskKey = "task-race"
+	c.TaskBudget = &budget
+	c.AuthProvider = func(_ context.Context) (string, error) { return "tok-budget", nil }
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			_, errs[idx] = c.DoJSON(context.Background(), http.MethodPost, "/v1/write", map[string]any{"i": idx}, nil, &RequestOptions{
+				IdempotencyKey: "idem-budget-" + string(rune('a'+idx)),
+			})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("worker %d failed: %v", i, err)
+		}
+	}
+	if got := briefingHits.Load(); got != 1 {
+		t.Fatalf("expected single serialized briefing confirmation, got %d", got)
+	}
+	if got := writeHits.Load(); got != workers {
+		t.Fatalf("expected %d write requests, got %d", workers, got)
 	}
 }

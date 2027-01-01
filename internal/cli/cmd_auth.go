@@ -87,7 +87,9 @@ func (a *App) newAuthLoginCmd() *cobra.Command {
 
 			browserOpened := false
 			if !noBrowser && verifyURL != "" {
-				if openErr := a.browser().Open(verifyURL); openErr != nil {
+				if valErr := auth.ValidateBrowserURL(verifyURL); valErr != nil {
+					w.Note("Could not open browser automatically (%v); verify the URL above manually.", valErr)
+				} else if openErr := a.browser().Open(verifyURL); openErr != nil {
 					w.Note("Could not open browser automatically (%v); open the URL above manually.", openErr)
 				} else {
 					browserOpened = true

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +37,17 @@ const (
 type AuthProvider func(ctx context.Context) (string, error)
 type UnauthorizedRefresher func(ctx context.Context) (newToken string, refreshed bool, err error)
 
+type failedTokenContextKey struct{}
+
+// FailedTokenFromContext returns the bearer token that received HTTP 401 when Client invokes OnUnauthorized.
+func FailedTokenFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	tok, _ := ctx.Value(failedTokenContextKey{}).(string)
+	return tok
+}
+
 type Client struct {
 	BaseURL             string
 	HTTPClient          *http.Client
@@ -48,6 +60,7 @@ type Client struct {
 	OnUnauthorized      UnauthorizedRefresher
 	OnServerVersionHint func(latest, min string)
 
+	taskBudgetMu        sync.Mutex
 	taskBudgetConfirmed bool
 }
 
@@ -94,7 +107,12 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, reqBody any, o
 
 // requireTaskBudgetSupport stops a write before it is sent when the server would silently ignore the task budget.
 func (c *Client) requireTaskBudgetSupport(ctx context.Context) error {
-	if c.TaskBudget == nil || c.taskBudgetConfirmed {
+	if c.TaskBudget == nil {
+		return nil
+	}
+	c.taskBudgetMu.Lock()
+	defer c.taskBudgetMu.Unlock()
+	if c.taskBudgetConfirmed {
 		return nil
 	}
 	meta, err := c.doJSON(ctx, http.MethodGet, "/v1/open/briefing", nil, nil, &RequestOptions{})
@@ -140,7 +158,11 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, o
 
 	// Retry once on HTTP 401 when a refresh handler can mint a new access token.
 	if resp.StatusCode == http.StatusUnauthorized && !opts.SkipAuth && c.OnUnauthorized != nil {
-		newToken, refreshed, refreshErr := c.OnUnauthorized(ctx)
+		refreshCtx := ctx
+		if token != "" {
+			refreshCtx = context.WithValue(ctx, failedTokenContextKey{}, token)
+		}
+		newToken, refreshed, refreshErr := c.OnUnauthorized(refreshCtx)
 		if refreshErr != nil {
 			return nil, refreshErr
 		}
@@ -187,7 +209,7 @@ func (c *Client) sendOnce(
 ) (*http.Response, []byte, error) {
 	fullURL, err := c.buildURL(path, opts.Query)
 	if err != nil {
-		return nil, nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "invalid API endpoint URL", err)
+		return nil, nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "invalid API endpoint URL", sanitizeNetError(err))
 	}
 
 	var bodyReader io.Reader
@@ -197,7 +219,7 @@ func (c *Client) sendOnce(
 
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
 	if err != nil {
-		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "REQUEST_BUILD_ERROR", "failed to build HTTP request", err)
+		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "REQUEST_BUILD_ERROR", "failed to build HTTP request", sanitizeNetError(err))
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -238,10 +260,11 @@ func (c *Client) sendOnce(
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		safeErr := sanitizeNetError(err)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil, nil, exitcode.TimeoutError("REQUEST_TIMEOUT", fmt.Sprintf("request timed out: %v", err), nil)
+			return nil, nil, exitcode.TimeoutError("REQUEST_TIMEOUT", fmt.Sprintf("request timed out: %v", safeErr), nil)
 		}
-		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "NETWORK_ERROR", fmt.Sprintf("request failed: %v", err), err)
+		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "NETWORK_ERROR", fmt.Sprintf("request failed: %v", safeErr), safeErr)
 	}
 	defer resp.Body.Close()
 

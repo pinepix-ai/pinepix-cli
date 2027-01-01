@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
@@ -55,6 +56,7 @@ type App struct {
 	flags                GlobalFlags
 	updateResult         func() update.Result
 	suppressUpdateNotice bool
+	authRefreshMu        sync.Mutex
 }
 
 func NewDefaultApp() (*App, error) {
@@ -272,28 +274,7 @@ func (a *App) newAPIClient() (*api.Client, string, error) {
 
 		// Proactively refresh OAuth access token when expiring within 60 seconds.
 		if creds.AuthType == auth.AuthTypeOAuth && creds.IsExpired(a.clock().Now(), 60*time.Second) {
-			if creds.RefreshToken == "" {
-				return "", exitcode.AuthError("TOKEN_EXPIRED", "session expired; run `pinepix auth login`")
-			}
-			tok, refreshErr := client.RefreshToken(ctx, creds.RefreshToken)
-			if refreshErr != nil {
-				return "", exitcode.AuthError("TOKEN_EXPIRED", "failed refreshing session; run `pinepix auth login`")
-			}
-			updated := &auth.Credentials{
-				AuthType:     auth.AuthTypeOAuth,
-				AccessToken:  tok.AccessToken,
-				RefreshToken: tok.RefreshToken,
-				ExpiresAt:    a.clock().Now().Add(time.Duration(tok.ExpiresIn) * time.Second),
-				Scopes:       tok.Scopes,
-				UpdatedAt:    a.clock().Now(),
-			}
-			if updated.RefreshToken == "" {
-				updated.RefreshToken = creds.RefreshToken
-			}
-			if err := a.CredStore.Set(profileName, updated); err != nil {
-				return "", exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed saving refreshed token to keychain", err)
-			}
-			return updated.AccessToken, nil
+			return a.refreshOAuthToken(ctx, client, profileName, creds.AccessToken, false)
 		}
 
 		token := creds.BearerToken()
@@ -311,31 +292,114 @@ func (a *App) newAPIClient() (*api.Client, string, error) {
 			return "", false, nil
 		}
 		creds, err := a.CredStore.Get(profileName)
-		if err != nil || creds.AuthType != auth.AuthTypeOAuth || creds.RefreshToken == "" {
-			return "", false, nil
-		}
-		tok, err := client.RefreshToken(ctx, creds.RefreshToken)
 		if err != nil {
+			if errors.Is(err, auth.ErrNotFound) {
+				return "", false, nil
+			}
+			return "", false, exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed reading credentials from keychain", err)
+		}
+		if creds.AuthType != auth.AuthTypeOAuth || strings.TrimSpace(creds.RefreshToken) == "" {
 			return "", false, nil
 		}
-		updated := &auth.Credentials{
-			AuthType:     auth.AuthTypeOAuth,
-			AccessToken:  tok.AccessToken,
-			RefreshToken: tok.RefreshToken,
-			ExpiresAt:    a.clock().Now().Add(time.Duration(tok.ExpiresIn) * time.Second),
-			Scopes:       tok.Scopes,
-			UpdatedAt:    a.clock().Now(),
+		failedToken := api.FailedTokenFromContext(ctx)
+		if failedToken == "" {
+			failedToken = creds.AccessToken
 		}
-		if updated.RefreshToken == "" {
-			updated.RefreshToken = creds.RefreshToken
+		newToken, err := a.refreshOAuthToken(ctx, client, profileName, failedToken, true)
+		if err != nil {
+			return "", false, err
 		}
-		if err := a.CredStore.Set(profileName, updated); err != nil {
-			return "", false, exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed saving refreshed token to keychain", err)
-		}
-		return updated.AccessToken, true, nil
+		return newToken, true, nil
 	}
 
 	return client, profileName, nil
+}
+
+// refreshOAuthToken serializes OAuth token refresh per App, double-checks CredStore under lock so concurrent
+// callers reuse an already-refreshed access token, and preserves transient network/5xx errors instead of
+// misclassifying them as TOKEN_EXPIRED.
+func (a *App) refreshOAuthToken(
+	ctx context.Context,
+	client *api.Client,
+	profileName string,
+	staleAccessToken string,
+	force bool,
+) (string, error) {
+	a.authRefreshMu.Lock()
+	defer a.authRefreshMu.Unlock()
+
+	creds, err := a.CredStore.Get(profileName)
+	if err != nil {
+		if errors.Is(err, auth.ErrNotFound) {
+			return "", exitcode.AuthError("AUTH_REQUIRED", "not logged in for profile "+profileName+"; run `pinepix auth login` or `pinepix auth set-key`")
+		}
+		return "", exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed reading credentials from keychain", err)
+	}
+	if creds.AuthType != auth.AuthTypeOAuth {
+		if tok := creds.BearerToken(); tok != "" {
+			return tok, nil
+		}
+		return "", exitcode.AuthError("AUTH_REQUIRED", "stored credentials are empty; run `pinepix auth login`")
+	}
+
+	now := a.clock().Now()
+	if creds.AccessToken != "" && !creds.IsExpired(now, 60*time.Second) {
+		if !force || (staleAccessToken != "" && creds.AccessToken != staleAccessToken) {
+			return creds.AccessToken, nil
+		}
+	}
+
+	if strings.TrimSpace(creds.RefreshToken) == "" {
+		return "", exitcode.AuthError("TOKEN_EXPIRED", "session expired; run `pinepix auth login`")
+	}
+
+	tok, refreshErr := client.RefreshToken(ctx, creds.RefreshToken)
+	if refreshErr != nil {
+		if isRefreshAuthFailure(refreshErr) {
+			return "", exitcode.AuthError("TOKEN_EXPIRED", "failed refreshing session; run `pinepix auth login`")
+		}
+		return "", refreshErr
+	}
+	if strings.TrimSpace(tok.AccessToken) == "" {
+		return "", exitcode.New(exitcode.GeneralError, "TOKEN_REFRESH_INVALID", "token refresh response did not include an access token")
+	}
+
+	updatedAt := a.clock().Now()
+	updated := &auth.Credentials{
+		AuthType:     auth.AuthTypeOAuth,
+		AccessToken:  tok.AccessToken,
+		RefreshToken: tok.RefreshToken,
+		Scopes:       tok.Scopes,
+		UpdatedAt:    updatedAt,
+	}
+	if tok.ExpiresIn > 0 {
+		updated.ExpiresAt = updatedAt.Add(time.Duration(tok.ExpiresIn) * time.Second)
+	}
+	if updated.RefreshToken == "" {
+		updated.RefreshToken = creds.RefreshToken
+	}
+	if err := a.CredStore.Set(profileName, updated); err != nil {
+		return "", exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed saving refreshed token to keychain", err)
+	}
+	return updated.AccessToken, nil
+}
+
+func isRefreshAuthFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	ce := exitcode.AsCoded(err)
+	switch ce.Code {
+	case exitcode.AuthRequired, exitcode.InvalidArgs:
+		return true
+	}
+	switch ce.ErrCode {
+	case "AUTH_REQUIRED", "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REVOKED",
+		"INVALID_GRANT", "INVALID_TOKEN", "INVALID_REFRESH_TOKEN",
+		"REFRESH_TOKEN_EXPIRED", "REFRESH_TOKEN_REVOKED":
+		return true
+	}
+	return false
 }
 
 func (a *App) emitSuccess(command, profile, requestID string, data any) error {

@@ -100,3 +100,40 @@ func TestJobExtendedContractFieldsUnmarshalAndMarshal(t *testing.T) {
 		t.Fatalf("cancellable=false and estimatedSeconds must survive JSON roundtrip: %+v", roundTrip)
 	}
 }
+
+func TestJobAllAssetIDsPreserves64BitSnowflakePrecision(t *testing.T) {
+	// 19-digit snowflake IDs exceed IEEE-754 float64 exact integer range (2^53 - 1).
+	raw := `{
+		"id": "1928374650192837400",
+		"status": "SUCCEEDED",
+		"result": {
+			"assetId": 1928374650192837465,
+			"assetIds": [1928374650192837466, 1928374650192837467],
+			"outputs": [
+				{"id": 9223372036854775807},
+				{"assetId": 1928374650192837469},
+				{"id": 12.34}
+			]
+		}
+	}`
+	var job Job
+	if err := json.Unmarshal([]byte(raw), &job); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := job.AllAssetIDs()
+	want := []string{
+		"1928374650192837465",
+		"1928374650192837466",
+		"1928374650192837467",
+		"9223372036854775807",
+		"1928374650192837469",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("AllAssetIDs=%v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("index %d: got %q, want %q (full=%v)", i, got[i], want[i], got)
+		}
+	}
+}

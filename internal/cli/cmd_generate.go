@@ -88,10 +88,19 @@ func (a *App) submitBillableJobThen(
 	if err != nil {
 		return err
 	}
+	if job.JobID == "" && !job.IsTerminal() {
+		reqID := ""
+		if meta != nil {
+			reqID = meta.RequestID
+		}
+		return exitcode.WithDetails(exitcode.GeneralError, "JOB_ID_MISSING",
+			"the server accepted the job but returned no job ID; do not resubmit with a new idempotency key",
+			map[string]any{"idempotencyKey": idemKey}, reqID)
+	}
 
 	finalJob := &job
 	reqID := meta.RequestID
-	if !noWait && job.JobID != "" && !job.IsTerminal() {
+	if !noWait && !job.IsTerminal() {
 		watched, watchMeta, err := a.watchJob(ctx, client, job.JobID, pollInterval, waitTimeout)
 		if err != nil {
 			return exitcode.AddDetails(err, map[string]any{"idempotencyKey": idemKey})
