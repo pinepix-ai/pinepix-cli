@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -35,11 +33,24 @@ func (a *App) submitBillableJobWithDownload(
 	pollInterval, waitTimeout time.Duration,
 	dl jobDownloadTarget,
 ) error {
+	return a.submitBillableJobWithDownloadClient(ctx, nil, "", cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, dl)
+}
+
+func (a *App) submitBillableJobWithDownloadClient(
+	ctx context.Context,
+	client *api.Client,
+	profile string,
+	cmdPath, endpoint string,
+	payload map[string]any,
+	noWait bool,
+	pollInterval, waitTimeout time.Duration,
+	dl jobDownloadTarget,
+) error {
 	dl = dl.normalized()
 	if err := dl.validate(noWait); err != nil {
 		return err
 	}
-	err := a.submitBillableJobThen(ctx, cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, dl.onTerminal())
+	err := a.submitBillableJobWithClientThen(ctx, client, profile, cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, dl.onTerminal())
 	if err != nil && dl.isSet() && exitcode.CodeOf(err) == exitcode.Timeout {
 		var ce *exitcode.CodedError
 		if errors.As(err, &ce) {
@@ -63,9 +74,25 @@ func (a *App) submitBillableJobThen(
 	pollInterval, waitTimeout time.Duration,
 	onTerminal func(context.Context, *api.Client, *api.Job) (map[string]any, error),
 ) error {
-	client, profile, err := a.newAPIClient()
-	if err != nil {
-		return err
+	return a.submitBillableJobWithClientThen(ctx, nil, "", cmdPath, endpoint, payload, noWait, pollInterval, waitTimeout, onTerminal)
+}
+
+func (a *App) submitBillableJobWithClientThen(
+	ctx context.Context,
+	client *api.Client,
+	profile string,
+	cmdPath, endpoint string,
+	payload map[string]any,
+	noWait bool,
+	pollInterval, waitTimeout time.Duration,
+	onTerminal func(context.Context, *api.Client, *api.Job) (map[string]any, error),
+) error {
+	if client == nil {
+		var err error
+		client, profile, err = a.newAPIClient()
+		if err != nil {
+			return err
+		}
 	}
 
 	idemKey := a.idempotencyKey()
@@ -200,10 +227,14 @@ func (a *App) newImageRunCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
-			if err := a.applyDefaultModel(cmd.Context(), payload, "image"); err != nil {
+			client, profile, err := a.newAPIClient()
+			if err != nil {
 				return err
 			}
-			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/images/generations", payload, noWait, interval, timeout, dl)
+			if err := a.applyDefaultModel(cmd.Context(), client, payload, "image"); err != nil {
+				return err
+			}
+			return a.submitBillableJobWithDownloadClient(cmd.Context(), client, profile, cmd.CommandPath(), "/v1/images/generations", payload, noWait, interval, timeout, dl)
 		},
 	}
 
@@ -277,10 +308,14 @@ func (a *App) newImageEditCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
-			if err := a.applyDefaultEditModel(cmd.Context(), payload); err != nil {
+			client, profile, err := a.newAPIClient()
+			if err != nil {
 				return err
 			}
-			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/images/edits", payload, noWait, interval, timeout, dl)
+			if err := a.applyDefaultEditModel(cmd.Context(), client, payload); err != nil {
+				return err
+			}
+			return a.submitBillableJobWithDownloadClient(cmd.Context(), client, profile, cmd.CommandPath(), "/v1/images/edits", payload, noWait, interval, timeout, dl)
 		},
 	}
 	cmd.Flags().StringVar(&source, "source", "", "Staged source image asset ID (maps to sourceAssetId)")
@@ -498,10 +533,14 @@ func (a *App) newVideoCmd() *cobra.Command {
 			if err := mergeExtraJSON(payload, extraJSON); err != nil {
 				return err
 			}
-			if err := a.applyDefaultModel(cmd.Context(), payload, "video"); err != nil {
+			client, profile, err := a.newAPIClient()
+			if err != nil {
 				return err
 			}
-			return a.submitBillableJobWithDownload(cmd.Context(), cmd.CommandPath(), "/v1/videos/generations", payload, noWait, interval, timeout, dl)
+			if err := a.applyDefaultModel(cmd.Context(), client, payload, "video"); err != nil {
+				return err
+			}
+			return a.submitBillableJobWithDownloadClient(cmd.Context(), client, profile, cmd.CommandPath(), "/v1/videos/generations", payload, noWait, interval, timeout, dl)
 		},
 	}
 
@@ -1024,9 +1063,9 @@ func addReferenceAudios(payload map[string]any, refs []string) error {
 
 func resolveSRTInput(inlineSRT, srtFile, plainText string) (string, error) {
 	if strings.TrimSpace(srtFile) != "" {
-		b, err := os.ReadFile(strings.TrimSpace(srtFile))
+		b, err := readBoundedFile(srtFile, defaultMaxLocalInputFileBytes, "SRT_READ_ERROR", "--srt-file")
 		if err != nil {
-			return "", exitcode.Wrap(exitcode.InvalidArgs, "SRT_READ_ERROR", fmt.Sprintf("failed reading --srt-file %q", srtFile), err)
+			return "", err
 		}
 		return strings.TrimSpace(string(b)), nil
 	}

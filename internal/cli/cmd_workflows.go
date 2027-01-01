@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +37,9 @@ func (a *App) newRemakeCmd() *cobra.Command {
 		Short: "Estimate credits for a managed remake project via POST /v1/remakes/managed/quote",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("duration") && quoteDuration <= 0 {
+				return exitcode.InvalidArg("--duration must be > 0")
+			}
 			if strings.TrimSpace(quoteSourceAsset) == "" && quoteDuration <= 0 {
 				return exitcode.InvalidArg("either --source-asset or --duration is required")
 			}
@@ -95,14 +96,15 @@ func (a *App) newRemakeCmd() *cobra.Command {
 		Short: "List managed remake projects (GET /v1/remakes/managed)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(listLimit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			if listLimit > 0 {
-				q.Set("limit", strconv.Itoa(listLimit))
-			}
+			q.Set("limit", strconv.Itoa(listLimit))
 			if strings.TrimSpace(listCursor) != "" {
 				q.Set("cursor", strings.TrimSpace(listCursor))
 			}
@@ -571,14 +573,15 @@ func (a *App) newPDPCmd() *cobra.Command {
 		Short: "List PDP product plans (GET /v1/product-plans)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(listLimit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			if listLimit > 0 {
-				q.Set("limit", strconv.Itoa(listLimit))
-			}
+			q.Set("limit", strconv.Itoa(listLimit))
 			if strings.TrimSpace(listCursor) != "" {
 				q.Set("cursor", strings.TrimSpace(listCursor))
 			}
@@ -762,14 +765,15 @@ func (a *App) newCanvasCmd() *cobra.Command {
 		Short: "List FlowCanvas projects (GET /v1/canvas-projects)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(listLimit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			if listLimit > 0 {
-				q.Set("limit", strconv.Itoa(listLimit))
-			}
+			q.Set("limit", strconv.Itoa(listLimit))
 			if strings.TrimSpace(listCursor) != "" {
 				q.Set("cursor", strings.TrimSpace(listCursor))
 			}
@@ -798,9 +802,9 @@ func (a *App) newCanvasCmd() *cobra.Command {
 			}
 			payload := map[string]any{"name": strings.TrimSpace(name)}
 			if strings.TrimSpace(docFile) != "" {
-				raw, err := os.ReadFile(strings.TrimSpace(docFile))
+				raw, err := readBoundedFile(docFile, defaultMaxLocalInputFileBytes, "DOC_READ_ERROR", "--doc-file")
 				if err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "DOC_READ_ERROR", "failed reading --doc-file", err)
+					return err
 				}
 				var doc any
 				if err := json.Unmarshal(raw, &doc); err != nil {
@@ -865,7 +869,16 @@ func (a *App) newCanvasCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				archivedPath, err := writeJSONWithArchive(targetFile, resp)
+				if a.flags.DryRun {
+					return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, map[string]any{
+						"dryRun":    true,
+						"mode":      "pull",
+						"projectId": projectID,
+						"path":      targetFile,
+						"version":   resp["version"],
+					})
+				}
+				archivedPath, err := a.writeJSONWithArchive(targetFile, resp)
 				if err != nil {
 					return err
 				}
@@ -879,9 +892,9 @@ func (a *App) newCanvasCmd() *cobra.Command {
 			}
 
 			// push mode: read local JSON with optimistic lock version -> PATCH /v1/canvas-projects/{id}
-			raw, err := os.ReadFile(targetFile)
+			raw, err := readBoundedFile(targetFile, defaultMaxWorkspaceJSONBytes, "FILE_NOT_FOUND", "--file")
 			if err != nil {
-				return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", fmt.Sprintf("cannot read canvas file %q", targetFile), err)
+				return err
 			}
 			var local map[string]any
 			if err := json.Unmarshal(raw, &local); err != nil {
@@ -913,7 +926,7 @@ func (a *App) newCanvasCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			archivedPath, err := writeJSONWithArchive(targetFile, updated)
+			archivedPath, err := a.writeJSONWithArchive(targetFile, updated)
 			if err != nil {
 				return err
 			}
@@ -1137,35 +1150,4 @@ func parseJSONMapOrDefault(raw string, def map[string]any) (map[string]any, erro
 		return nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "flag value must be a valid JSON object", err)
 	}
 	return m, nil
-}
-
-// writeJSONWithArchive atomically writes pretty JSON to targetPath, archiving any existing file into sibling old/.
-func writeJSONWithArchive(targetPath string, value any) (string, error) {
-	dir := filepath.Dir(targetPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", exitcode.Wrap(exitcode.GeneralError, "DIR_CREATE_ERROR", "failed creating directory", err)
-	}
-	var archivedPath string
-	if prev, err := os.ReadFile(targetPath); err == nil {
-		oldDir := filepath.Join(dir, "old")
-		if mkErr := os.MkdirAll(oldDir, 0o755); mkErr == nil {
-			stamp := time.Now().UTC().Format("20060102-150405")
-			base := filepath.Base(targetPath)
-			archivedPath = filepath.Join(oldDir, stamp+"-"+base)
-			_ = os.WriteFile(archivedPath, prev, 0o644)
-		}
-	}
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return "", exitcode.Wrap(exitcode.GeneralError, "JSON_ENCODE_ERROR", "failed encoding JSON", err)
-	}
-	tmp := targetPath + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return "", exitcode.Wrap(exitcode.GeneralError, "FILE_WRITE_ERROR", "failed writing snapshot file", err)
-	}
-	if err := os.Rename(tmp, targetPath); err != nil {
-		_ = os.Remove(tmp)
-		return "", exitcode.Wrap(exitcode.GeneralError, "FILE_RENAME_ERROR", "failed finalizing snapshot file", err)
-	}
-	return archivedPath, nil
 }

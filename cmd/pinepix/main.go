@@ -7,15 +7,28 @@ import (
 	"syscall"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/cli"
+	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
+	"github.com/pinepix-ai/pinepix-cli/internal/output"
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	app, err := cli.NewDefaultApp()
 	if err != nil {
-		os.Exit(1)
+		initErr := exitcode.Wrap(exitcode.GeneralError, "INIT_ERROR", "failed initializing CLI", err)
+		w := &output.Writer{
+			Out:    os.Stdout,
+			ErrOut: os.Stderr,
+			Format: output.FormatJSON,
+		}
+		_ = w.WriteError(initErr, &output.Meta{Command: "pinepix"})
+		return exitcode.CodeOf(initErr)
 	}
-	os.Exit(app.Execute(ctx, os.Args[1:]))
+	return app.Execute(ctx, os.Args[1:])
 }

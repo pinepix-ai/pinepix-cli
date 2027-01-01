@@ -51,7 +51,7 @@ var registry = map[string]CommandSchema{
 			{Name: "version", Type: "string", Default: "latest", Description: "Target release version (latest or vX.Y.Z)."},
 			{Name: "source", Type: "string", Default: "cdn", Enum: []string{"cdn", "github"}, Description: "Release download source."},
 			{Name: "cdn-base-url", Type: "string", Description: "Override official CDN base URL hosting latest.txt and release archives."},
-			{Name: "base-url", Type: "string", Description: "Override release archive directory URL directly."},
+			{Name: "manifest-base-url", Type: "string", Description: "Override release manifest/archive directory URL directly."},
 			{Name: "no-skills", Type: "boolean", Default: false, Description: "Upgrade only the binary without refreshing bundled Agent Skills."},
 			{Name: "yes", Type: "boolean", Default: false, Description: "Confirm upgrading the local binary and skills after user approval."},
 		},

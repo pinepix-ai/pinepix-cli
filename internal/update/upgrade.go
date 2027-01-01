@@ -106,11 +106,13 @@ func (u *Upgrader) note(format string, args ...any) {
 	}
 }
 
+var defaultUpgradeHTTPClient = &http.Client{Timeout: 5 * time.Minute}
+
 func (u *Upgrader) httpClient() *http.Client {
 	if u.Client != nil {
 		return u.Client
 	}
-	return http.DefaultClient
+	return defaultUpgradeHTTPClient
 }
 
 // ResolvePlan determines the exact version, download URLs, and binary path without mutating local files.

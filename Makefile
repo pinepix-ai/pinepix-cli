@@ -21,7 +21,20 @@ fmt:
 
 lint: vet
 	@test -z "$$(gofmt -l .)" || (echo "Unformatted Go files:" && gofmt -l . && exit 1)
-	@command -v shellcheck >/dev/null 2>&1 && shellcheck scripts/install.sh || true
+	@if command -v golangci-lint >/dev/null 2>&1; then \
+		golangci-lint run ./...; \
+	elif [ -n "$$CI" ]; then \
+		echo "golangci-lint not found in CI" >&2; exit 1; \
+	else \
+		echo "note: golangci-lint not installed locally (install: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0)"; \
+	fi
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck scripts/install.sh; \
+	elif [ -n "$$CI" ]; then \
+		echo "shellcheck not found in CI" >&2; exit 1; \
+	else \
+		echo "note: shellcheck not installed locally"; \
+	fi
 
 cross-check:
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -o /dev/null $(PKG)

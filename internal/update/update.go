@@ -194,6 +194,8 @@ func (c *Checker) fetch(ctx context.Context, timeout time.Duration) (string, err
 	return fetchLatestText(ctx, c.Client, targetURL, timeout)
 }
 
+var defaultUpdateHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func fetchLatestText(ctx context.Context, client *http.Client, targetURL string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -202,7 +204,7 @@ func fetchLatestText(ctx context.Context, client *http.Client, targetURL string,
 		return "", err
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultUpdateHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

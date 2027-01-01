@@ -85,3 +85,46 @@ func TestWriterErrorChannelSeparation(t *testing.T) {
 		t.Fatalf("expected concise diagnostic on stderr, got %q", stderr.String())
 	}
 }
+
+func TestWriterErrorExposesSanitizedCause(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	w := &Writer{
+		Out:    &stdout,
+		ErrOut: &stderr,
+		Format: FormatJSON,
+	}
+	rawCause := exitcode.New(exitcode.GeneralError, "", "read keychain failed (hint: set PINEPIX_CREDENTIAL_STORAGE=file) at https://user:secret@cos.example.com/obj?X-Amz-Signature=supersecret&token=abc123456 with Bearer eyJsecret123456 and pk_live_secretvalue123456")
+	err := exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed reading credentials from keychain", rawCause)
+	if writeErr := w.WriteError(err, &Meta{Command: "pinepix auth status"}); writeErr != nil {
+		t.Fatalf("WriteError failed: %v", writeErr)
+	}
+
+	outStr := stdout.String()
+	errStr := stderr.String()
+	for _, secret := range []string{"secret@", "supersecret", "abc123456", "eyJsecret123456", "pk_live_secretvalue123456"} {
+		if strings.Contains(outStr, secret) || strings.Contains(errStr, secret) {
+			t.Fatalf("secret %q leaked into output: stdout=%s stderr=%s", secret, outStr, errStr)
+		}
+	}
+	if !strings.Contains(outStr, "PINEPIX_CREDENTIAL_STORAGE=file") || !strings.Contains(errStr, "PINEPIX_CREDENTIAL_STORAGE=file") {
+		t.Fatalf("expected actionable cause hint in stdout and stderr: stdout=%s stderr=%s", outStr, errStr)
+	}
+}
+
+func TestWriterJQBuffersBeforeWritingStdout(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	w := &Writer{
+		Out:    &stdout,
+		ErrOut: &stderr,
+		Format: FormatJSON,
+		// Emits the first element ("ok"), then errors on the second element (number + string).
+		JQExpr: `.data.items[] | . + "!"`,
+	}
+	err := w.WriteSuccess(map[string]any{"items": []any{"ok", 42}}, nil)
+	if exitcode.CodeOf(err) != exitcode.InvalidArgs {
+		t.Fatalf("expected exit 2 JQ_EVAL_ERROR, got %d (%v)", exitcode.CodeOf(err), err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout must remain completely empty when multi-value --jq stream fails mid-way, got %q", stdout.String())
+	}
+}

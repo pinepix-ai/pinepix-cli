@@ -64,13 +64,13 @@ func (a *App) newVersionCmd() *cobra.Command {
 
 func (a *App) newUpgradeCmd() *cobra.Command {
 	var (
-		checkOnly  bool
-		targetVer  string
-		source     string
-		cdnBaseURL string
-		baseURL    string
-		noSkills   bool
-		yes        bool
+		checkOnly       bool
+		targetVer       string
+		source          string
+		cdnBaseURL      string
+		manifestBaseURL string
+		noSkills        bool
+		yes             bool
 	)
 	cmd := &cobra.Command{
 		Use:     "upgrade",
@@ -103,7 +103,7 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 				Version:    verReq,
 				Source:     cleanSource,
 				CDNBaseURL: cdnBaseURL,
-				BaseURL:    baseURL,
+				BaseURL:    manifestBaseURL,
 				NoSkills:   noSkills,
 			}
 			if checkOnly {
@@ -150,7 +150,7 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 					"checksumsUrl":     plan.ChecksumsURL,
 					"binaryPath":       plan.BinaryPath,
 					"skillsWillUpdate": plan.SkillsWillUpdate,
-					"upgradeCommand":   buildUpgradeConfirmCommand(verReq, cleanSource, baseURL, noSkills),
+					"upgradeCommand":   buildUpgradeConfirmCommand(verReq, cleanSource, cdnBaseURL, manifestBaseURL, noSkills),
 				})
 			}
 
@@ -169,7 +169,7 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 			}
 
 			if !yes {
-				nextAction := buildUpgradeConfirmCommand(verReq, cleanSource, baseURL, noSkills)
+				nextAction := buildUpgradeConfirmCommand(verReq, cleanSource, cdnBaseURL, manifestBaseURL, noSkills)
 				return exitcode.ConfirmationError(
 					"UPGRADE_CONFIRMATION_REQUIRED",
 					fmt.Sprintf("upgrading pinepix from %s to %s requires user confirmation; ask the user and re-run with --yes", plan.CurrentVersion, plan.TargetVersion),
@@ -201,7 +201,7 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&targetVer, "version", "latest", "Target release version (latest or vX.Y.Z)")
 	cmd.Flags().StringVar(&source, "source", update.SourceCDN, "Download source: cdn | github")
 	cmd.Flags().StringVar(&cdnBaseURL, "cdn-base-url", "", "Override official CDN base URL")
-	cmd.Flags().StringVar(&baseURL, "base-url", "", "Override release archive directory URL directly")
+	cmd.Flags().StringVar(&manifestBaseURL, "manifest-base-url", "", "Override release manifest/archive directory URL directly")
 	cmd.Flags().BoolVar(&noSkills, "no-skills", false, "Upgrade only the pinepix binary without refreshing bundled Agent Skills")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm self-upgrade without prompting")
 	return cmd
@@ -240,7 +240,7 @@ func (a *App) resolveUpgrader() *update.Upgrader {
 	}
 }
 
-func buildUpgradeConfirmCommand(verReq, source, baseURL string, noSkills bool) string {
+func buildUpgradeConfirmCommand(verReq, source, cdnBaseURL, manifestBaseURL string, noSkills bool) string {
 	parts := []string{"pinepix", "upgrade"}
 	if verReq != "" && !strings.EqualFold(verReq, "latest") {
 		parts = append(parts, "--version", verReq)
@@ -248,8 +248,11 @@ func buildUpgradeConfirmCommand(verReq, source, baseURL string, noSkills bool) s
 	if source != "" && source != update.SourceCDN {
 		parts = append(parts, "--source", source)
 	}
-	if strings.TrimSpace(baseURL) != "" {
-		parts = append(parts, "--base-url", strings.TrimSpace(baseURL))
+	if strings.TrimSpace(cdnBaseURL) != "" {
+		parts = append(parts, "--cdn-base-url", strings.TrimSpace(cdnBaseURL))
+	}
+	if strings.TrimSpace(manifestBaseURL) != "" {
+		parts = append(parts, "--manifest-base-url", strings.TrimSpace(manifestBaseURL))
 	}
 	if noSkills {
 		parts = append(parts, "--no-skills")
@@ -282,7 +285,7 @@ func (a *App) newBriefingCmd() *cobra.Command {
 				if update.Newer(latest, resp.RecommendedCLI) || resp.RecommendedCLI == "" {
 					resp.RecommendedCLI = latest
 				}
-				if strings.TrimSpace(resp.UpgradeHint) == "" || update.Newer(latest, resp.RecommendedCLI) || !strings.Contains(resp.UpgradeHint, latest) {
+				if strings.TrimSpace(resp.UpgradeHint) == "" || !strings.Contains(resp.UpgradeHint, latest) {
 					resp.UpgradeHint = upgradeHint(a.currentVersion(), latest)
 				}
 			}

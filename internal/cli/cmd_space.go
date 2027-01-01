@@ -63,6 +63,9 @@ func (a *App) newSpaceCmd() *cobra.Command {
 		Short: "List shared assets in the team workspace (GET /v1/team/assets)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(limit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
@@ -74,9 +77,7 @@ func (a *App) newSpaceCmd() *cobra.Command {
 			if strings.TrimSpace(cursor) != "" {
 				q.Set("cursor", strings.TrimSpace(cursor))
 			}
-			if limit > 0 {
-				q.Set("limit", strconv.Itoa(limit))
-			}
+			q.Set("limit", strconv.Itoa(limit))
 			var resp any
 			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/team/assets", nil, &resp, &api.RequestOptions{Query: q})
 			if err != nil {

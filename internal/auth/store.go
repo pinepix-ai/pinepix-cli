@@ -123,15 +123,19 @@ type FileStore struct {
 
 func NewFileStore(path string) (*FileStore, error) {
 	if strings.TrimSpace(path) == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			home, herr := os.UserHomeDir()
-			if herr != nil {
-				return nil, fmt.Errorf("resolve config dir: %w", err)
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+			path = filepath.Join(xdg, "pinepix", "credentials.json")
+		} else {
+			dir, err := os.UserConfigDir()
+			if err != nil {
+				home, herr := os.UserHomeDir()
+				if herr != nil {
+					return nil, fmt.Errorf("resolve config dir: %w", err)
+				}
+				dir = filepath.Join(home, ".config")
 			}
-			dir = filepath.Join(home, ".config")
+			path = filepath.Join(dir, "pinepix", "credentials.json")
 		}
-		path = filepath.Join(dir, "pinepix", "credentials.json")
 	}
 	return &FileStore{Path: path}, nil
 }
@@ -155,18 +159,44 @@ func (f *FileStore) loadLocked() (map[string]Credentials, error) {
 }
 
 func (f *FileStore) saveLocked(m map[string]Credentials) error {
-	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
+	dir := filepath.Dir(f.Path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := f.Path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	data = append(data, '\n')
+
+	tmp, err := os.CreateTemp(dir, "credentials-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, f.Path)
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, f.Path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (f *FileStore) Get(profile string) (*Credentials, error) {

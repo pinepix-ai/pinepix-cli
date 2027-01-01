@@ -156,11 +156,17 @@ func (s *Store) Save(cfg *Config) error {
 }
 
 func (c *Config) ResolveProfileName(flagProfile string) string {
+	return c.ResolveProfileNameWithEnv(flagProfile, nil)
+}
+
+func (c *Config) ResolveProfileNameWithEnv(flagProfile string, getenv func(string) string) string {
 	if p := strings.TrimSpace(flagProfile); p != "" {
 		return p
 	}
-	if p := strings.TrimSpace(os.Getenv(EnvProfile)); p != "" {
-		return p
+	if getenv != nil {
+		if p := strings.TrimSpace(getenv(EnvProfile)); p != "" {
+			return p
+		}
 	}
 	if strings.TrimSpace(c.ActiveProfile) != "" {
 		return c.ActiveProfile
@@ -169,11 +175,17 @@ func (c *Config) ResolveProfileName(flagProfile string) string {
 }
 
 func (c *Config) ResolveBaseURL(flagBaseURL, profileName string) string {
+	return c.ResolveBaseURLWithEnv(flagBaseURL, profileName, nil)
+}
+
+func (c *Config) ResolveBaseURLWithEnv(flagBaseURL, profileName string, getenv func(string) string) string {
 	if u := strings.TrimSpace(flagBaseURL); u != "" {
 		return strings.TrimRight(u, "/")
 	}
-	if u := strings.TrimSpace(os.Getenv(EnvBaseURL)); u != "" {
-		return strings.TrimRight(u, "/")
+	if getenv != nil {
+		if u := strings.TrimSpace(getenv(EnvBaseURL)); u != "" {
+			return strings.TrimRight(u, "/")
+		}
 	}
 	if p, ok := c.Profiles[profileName]; ok && strings.TrimSpace(p.BaseURL) != "" {
 		return strings.TrimRight(p.BaseURL, "/")

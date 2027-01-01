@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +64,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				"title":     initTitle,
 				"createdAt": a.clock().Now().UTC().Format(time.RFC3339),
 			}
-			if _, err := writeJSONWithArchive(manifestPath, manifest); err != nil {
+			if _, err := a.writeJSONWithArchive(manifestPath, manifest); err != nil {
 				return err
 			}
 
@@ -116,9 +119,9 @@ func (a *App) newDramaCmd() *cobra.Command {
 			}
 			sourceText := strings.TrimSpace(createSourceText)
 			if strings.TrimSpace(createSourceFile) != "" {
-				b, err := os.ReadFile(strings.TrimSpace(createSourceFile))
+				b, err := readBoundedFile(createSourceFile, defaultMaxLocalInputFileBytes, "FILE_NOT_FOUND", "--source-file")
 				if err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", "failed reading --source-file", err)
+					return err
 				}
 				sourceText = strings.TrimSpace(string(b))
 			}
@@ -156,14 +159,15 @@ func (a *App) newDramaCmd() *cobra.Command {
 		Short: "List drama projects (GET /v1/drama/projects)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(listLimit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			if listLimit > 0 {
-				q.Set("limit", strconv.Itoa(listLimit))
-			}
+			q.Set("limit", strconv.Itoa(listLimit))
 			if strings.TrimSpace(listCursor) != "" {
 				q.Set("cursor", strings.TrimSpace(listCursor))
 			}
@@ -209,9 +213,9 @@ func (a *App) newDramaCmd() *cobra.Command {
 			text := strings.TrimSpace(srcText)
 			filename := strings.TrimSpace(srcFilename)
 			if strings.TrimSpace(srcFile) != "" {
-				b, err := os.ReadFile(strings.TrimSpace(srcFile))
+				b, err := readBoundedFile(srcFile, defaultMaxLocalInputFileBytes, "FILE_NOT_FOUND", "--file")
 				if err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", "failed reading --file", err)
+					return err
 				}
 				text = strings.TrimSpace(string(b))
 				if filename == "" {
@@ -288,7 +292,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 				})
 			}
 			if diffPull && !a.flags.DryRun {
-				if _, err := writeJSONWithArchive(biblePath, remoteBibleSnap); err != nil {
+				if _, err := a.writeJSONWithArchive(biblePath, remoteBibleSnap); err != nil {
 					return err
 				}
 				pulledFiles = append(pulledFiles, biblePath)
@@ -321,7 +325,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 					})
 				}
 				if diffPull && !a.flags.DryRun {
-					if _, err := writeJSONWithArchive(scriptPath, remoteScriptSnap); err != nil {
+					if _, err := a.writeJSONWithArchive(scriptPath, remoteScriptSnap); err != nil {
 						return err
 					}
 					pulledFiles = append(pulledFiles, scriptPath)
@@ -343,7 +347,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 					})
 				}
 				if diffPull && !a.flags.DryRun {
-					if _, err := writeJSONWithArchive(shotsPath, remoteShotsSnap); err != nil {
+					if _, err := a.writeJSONWithArchive(shotsPath, remoteShotsSnap); err != nil {
 						return err
 					}
 					pulledFiles = append(pulledFiles, shotsPath)
@@ -396,18 +400,40 @@ func (a *App) newDramaCmd() *cobra.Command {
 				writtenVersion any
 			}
 			pushedSnapshots := make([]pushedDramaSnapshot, 0)
-			defer func() {
+			syncPushedSnapshots := func() error {
 				if latestProjectVersion == nil {
-					return
+					return nil
 				}
-				for _, snap := range pushedSnapshots {
-					if sameDramaVersion(snap.writtenVersion, latestProjectVersion) {
+				for i := range pushedSnapshots {
+					if sameDramaVersion(pushedSnapshots[i].writtenVersion, latestProjectVersion) {
 						continue
 					}
-					snap.payload["version"] = latestProjectVersion
-					_ = writeJSONAtomic(snap.path, snap.payload)
+					pushedSnapshots[i].payload["version"] = latestProjectVersion
+					if err := writeJSONAtomic(pushedSnapshots[i].path, pushedSnapshots[i].payload); err != nil {
+						return exitcode.Wrap(exitcode.GeneralError, "FILE_WRITE_ERROR",
+							"failed updating local snapshot version for "+pushedSnapshots[i].path, err)
+					}
+					pushedSnapshots[i].writtenVersion = latestProjectVersion
 				}
-			}()
+				return nil
+			}
+			withPushProgress := func(cause error) error {
+				_ = syncPushedSnapshots()
+				if len(pushed) == 0 && latestProjectVersion == nil {
+					return cause
+				}
+				extra := map[string]any{
+					"projectId": projectID,
+					"pushed":    pushed,
+				}
+				if latestProjectVersion != nil {
+					extra["latestVersion"] = latestProjectVersion
+				}
+				if len(skipped) > 0 {
+					extra["skipped"] = skipped
+				}
+				return exitcode.AddDetails(cause, extra)
+			}
 			resolvePushVersion := func(localVer any) any {
 				if latestProjectVersion != nil && baseVersion != nil && sameDramaVersion(localVer, baseVersion) {
 					return latestProjectVersion
@@ -418,7 +444,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 			// 1. Push cast/bible.json if present with non-null bible and version
 			biblePath := filepath.Join(workspace, "cast", "bible.json")
 			if localBible, ok, err := readJSONMapIfExists(biblePath); err != nil {
-				return err
+				return withPushProgress(err)
 			} else if ok {
 				if localBible["version"] == nil || localBible["bible"] == nil {
 					skipped = append(skipped, map[string]any{
@@ -440,7 +466,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 						meta, err := client.DoJSON(cmd.Context(), http.MethodPut,
 							"/v1/drama/projects/"+url.PathEscape(projectID)+"/bible", body, &updated, nil)
 						if err != nil {
-							return err
+							return withPushProgress(err)
 						}
 						if meta != nil && meta.RequestID != "" {
 							lastReqID = meta.RequestID
@@ -455,19 +481,24 @@ func (a *App) newDramaCmd() *cobra.Command {
 							"version":   nextVer,
 							"bible":     updated["bible"],
 						}
-						_, _ = writeJSONWithArchive(biblePath, snap)
-						pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: biblePath, payload: snap, writtenVersion: nextVer})
 						pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "newVersion": nextVer})
+						if _, err := a.writeJSONWithArchive(biblePath, snap); err != nil {
+							return withPushProgress(err)
+						}
+						pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: biblePath, payload: snap, writtenVersion: nextVer})
 					}
 				}
 			}
 
 			// 2. Push story/episode-XX.json scripts
-			storyMatches, _ := filepath.Glob(filepath.Join(workspace, "story", "episode-*.json"))
+			storyMatches, err := listEpisodeJSONFiles(filepath.Join(workspace, "story"))
+			if err != nil {
+				return withPushProgress(err)
+			}
 			for _, sp := range storyMatches {
 				localScript, ok, err := readJSONMapIfExists(sp)
 				if err != nil {
-					return err
+					return withPushProgress(err)
 				}
 				if !ok {
 					continue
@@ -495,7 +526,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 						fmt.Sprintf("/v1/drama/projects/%s/episodes/%d/script", url.PathEscape(projectID), epNum),
 						body, &updated, nil)
 					if err != nil {
-						return err
+						return withPushProgress(err)
 					}
 					if meta != nil && meta.RequestID != "" {
 						lastReqID = meta.RequestID
@@ -511,18 +542,23 @@ func (a *App) newDramaCmd() *cobra.Command {
 						"version":       nextVer,
 						"script":        updated["script"],
 					}
-					_, _ = writeJSONWithArchive(sp, snap)
-					pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: sp, payload: snap, writtenVersion: nextVer})
 					pushed = append(pushed, map[string]any{"artifact": "script", "episodeNumber": epNum, "path": sp, "newVersion": nextVer})
+					if _, err := a.writeJSONWithArchive(sp, snap); err != nil {
+						return withPushProgress(err)
+					}
+					pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: sp, payload: snap, writtenVersion: nextVer})
 				}
 			}
 
 			// 3. Push shots/episode-XX.json storyboards
-			shotMatches, _ := filepath.Glob(filepath.Join(workspace, "shots", "episode-*.json"))
+			shotMatches, err := listEpisodeJSONFiles(filepath.Join(workspace, "shots"))
+			if err != nil {
+				return withPushProgress(err)
+			}
 			for _, shp := range shotMatches {
 				localBoard, ok, err := readJSONMapIfExists(shp)
 				if err != nil {
-					return err
+					return withPushProgress(err)
 				}
 				if !ok {
 					continue
@@ -550,7 +586,7 @@ func (a *App) newDramaCmd() *cobra.Command {
 						fmt.Sprintf("/v1/drama/projects/%s/episodes/%d/storyboard", url.PathEscape(projectID), epNum),
 						body, &updated, nil)
 					if err != nil {
-						return err
+						return withPushProgress(err)
 					}
 					if meta != nil && meta.RequestID != "" {
 						lastReqID = meta.RequestID
@@ -566,10 +602,16 @@ func (a *App) newDramaCmd() *cobra.Command {
 						"version":       nextVer,
 						"storyboard":    updated["storyboard"],
 					}
-					_, _ = writeJSONWithArchive(shp, snap)
-					pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: shp, payload: snap, writtenVersion: nextVer})
 					pushed = append(pushed, map[string]any{"artifact": "storyboard", "episodeNumber": epNum, "path": shp, "newVersion": nextVer})
+					if _, err := a.writeJSONWithArchive(shp, snap); err != nil {
+						return withPushProgress(err)
+					}
+					pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: shp, payload: snap, writtenVersion: nextVer})
 				}
+			}
+
+			if err := syncPushedSnapshots(); err != nil {
+				return withPushProgress(err)
 			}
 
 			return a.emitSuccess(cmd.CommandPath(), profile, lastReqID, map[string]any{
@@ -589,6 +631,9 @@ func (a *App) newDramaCmd() *cobra.Command {
 		Short: "Fetch drama episode(s) and storyboard shots from /v1/drama/projects/{id}/episodes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("episode") && shotsEpisode < 1 {
+				return exitcode.InvalidArg("--episode must be >= 1")
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
@@ -629,22 +674,27 @@ func (a *App) newDramaCmd() *cobra.Command {
 			}
 			clipsRaw := strings.TrimSpace(composeClipsRaw)
 			if strings.TrimSpace(composeClipsFile) != "" {
-				b, err := os.ReadFile(strings.TrimSpace(composeClipsFile))
+				b, err := readBoundedFile(composeClipsFile, defaultMaxLocalInputFileBytes, "FILE_NOT_FOUND", "--clips-file")
 				if err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", "failed reading --clips-file", err)
+					return err
 				}
 				clipsRaw = strings.TrimSpace(string(b))
 			}
-			var clips any
+			var clips []any
+			hasClips := false
 			if clipsRaw != "" {
 				if err := json.Unmarshal([]byte(clipsRaw), &clips); err != nil {
 					return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "--clips must be a valid JSON array", err)
 				}
+				if clips == nil {
+					return exitcode.InvalidArg("--clips must be a valid JSON array")
+				}
+				hasClips = true
 			}
 			payload := map[string]any{
 				"episodeNumber": composeEpisode,
 			}
-			if clips != nil {
+			if hasClips {
 				payload["clips"] = clips
 			}
 			if strings.TrimSpace(composeTitle) != "" {
@@ -661,6 +711,9 @@ func (a *App) newDramaCmd() *cobra.Command {
 			}
 			if payload["clips"] == nil {
 				return exitcode.InvalidArg("--clips, --clips-file, or clips inside --extra is required")
+			}
+			if _, ok := payload["clips"].([]any); !ok {
+				return exitcode.InvalidArg("clips must be a JSON array")
 			}
 			return a.submitBillableJob(
 				cmd.Context(),
@@ -872,6 +925,9 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 		Short: "Submit a drama image job (character sheet, scene empty/2x2 multiview, or shot keyframe) via POST .../jobs/image",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("episode") && imgEpisode < 1 {
+				return exitcode.InvalidArg("--episode must be >= 1")
+			}
 			subject := strings.TrimSpace(imgSubject)
 			prompt := strings.TrimSpace(imgPrompt)
 			if subject == "" || prompt == "" {
@@ -964,6 +1020,9 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 		Short: "Submit a drama shot TTS job via POST .../jobs/tts",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("episode") && ttsEpisode < 1 {
+				return exitcode.InvalidArg("--episode must be >= 1")
+			}
 			if strings.TrimSpace(ttsSubject) == "" || strings.TrimSpace(ttsText) == "" || strings.TrimSpace(ttsVoiceID) == "" {
 				return exitcode.InvalidArg("--subject, --text, and --voice-id are required")
 			}
@@ -1025,8 +1084,11 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 		Short: "Submit a drama shot video job via POST .../jobs/video",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if vidEpisode <= 0 || strings.TrimSpace(vidSubject) == "" || strings.TrimSpace(vidPrompt) == "" || vidDuration <= 0 {
-				return exitcode.InvalidArg("--episode (>= 1), --subject, --prompt, and --duration (> 0) are required")
+			if vidEpisode <= 0 || strings.TrimSpace(vidSubject) == "" || strings.TrimSpace(vidPrompt) == "" {
+				return exitcode.InvalidArg("--episode (>= 1), --subject, and --prompt are required")
+			}
+			if vidDuration < 1 || vidDuration > 60 {
+				return exitcode.InvalidArg("--duration must be between 1 and 60 seconds")
 			}
 			payload := map[string]any{
 				"episodeNumber":   vidEpisode,
@@ -1101,8 +1163,14 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 		Short: "Submit a drama shot lipsync job via POST .../jobs/lipsync",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if lipEpisode <= 0 || strings.TrimSpace(lipSubject) == "" || strings.TrimSpace(lipVideoID) == "" || strings.TrimSpace(lipAudioID) == "" || lipDuration <= 0 {
-				return exitcode.InvalidArg("--episode (>= 1), --subject, --video, --audio, and --duration (> 0) are required")
+			if lipEpisode <= 0 || strings.TrimSpace(lipSubject) == "" || strings.TrimSpace(lipVideoID) == "" || strings.TrimSpace(lipAudioID) == "" {
+				return exitcode.InvalidArg("--episode (>= 1), --subject, --video, and --audio are required")
+			}
+			if math.IsNaN(lipOffset) || math.IsInf(lipOffset, 0) || lipOffset < 0 {
+				return exitcode.InvalidArg("--offset must be >= 0")
+			}
+			if math.IsNaN(lipDuration) || math.IsInf(lipDuration, 0) || lipDuration <= 0 {
+				return exitcode.InvalidArg("--duration must be > 0")
 			}
 			payload := map[string]any{
 				"episodeNumber":   lipEpisode,
@@ -1152,8 +1220,11 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 		Short: "Submit a drama shot transcribe/subtitle alignment job via POST .../jobs/transcribe",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if asrEpisode <= 0 || strings.TrimSpace(asrSubject) == "" || strings.TrimSpace(asrVideoID) == "" || asrDuration <= 0 {
-				return exitcode.InvalidArg("--episode (>= 1), --subject, --video, and --duration (> 0) are required")
+			if asrEpisode <= 0 || strings.TrimSpace(asrSubject) == "" || strings.TrimSpace(asrVideoID) == "" {
+				return exitcode.InvalidArg("--episode (>= 1), --subject, and --video are required")
+			}
+			if asrDuration < 1 || asrDuration > 300 {
+				return exitcode.InvalidArg("--duration must be between 1 and 300 seconds")
 			}
 			payload := map[string]any{
 				"episodeNumber":   asrEpisode,
@@ -1190,10 +1261,35 @@ func (a *App) newDramaShotCmd() *cobra.Command {
 	return cmd
 }
 
-func compareJSONFile(localPath string, remoteObj any) string {
-	localRaw, err := os.ReadFile(localPath)
+func listEpisodeJSONFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "missing_local"
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, exitcode.Wrap(exitcode.GeneralError, "DIR_READ_ERROR", "failed reading directory "+dir, err)
+	}
+	matches := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, "episode-") && strings.HasSuffix(name, ".json") {
+			matches = append(matches, filepath.Join(dir, name))
+		}
+	}
+	sort.Strings(matches)
+	return matches, nil
+}
+
+func compareJSONFile(localPath string, remoteObj any) string {
+	localRaw, err := readBoundedFile(localPath, defaultMaxWorkspaceJSONBytes, "FILE_READ_ERROR", localPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "missing_local"
+		}
+		return "invalid_local"
 	}
 	var localNorm any
 	if err := json.Unmarshal(localRaw, &localNorm); err != nil {
@@ -1208,12 +1304,15 @@ func compareJSONFile(localPath string, remoteObj any) string {
 }
 
 func readJSONMapIfExists(path string) (map[string]any, bool, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
 		}
 		return nil, false, exitcode.Wrap(exitcode.GeneralError, "FILE_READ_ERROR", "failed reading "+path, err)
+	}
+	raw, err := readBoundedFile(path, defaultMaxWorkspaceJSONBytes, "FILE_READ_ERROR", path)
+	if err != nil {
+		return nil, false, err
 	}
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -1263,26 +1362,6 @@ func sameDramaVersion(a, b any) bool {
 		return ia == ib
 	}
 	return fmt.Sprint(a) == fmt.Sprint(b)
-}
-
-func writeJSONAtomic(targetPath string, value any) error {
-	dir := filepath.Dir(targetPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := targetPath + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, targetPath); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 func normalizeSceneMultiViewSubject(subject string) (string, error) {

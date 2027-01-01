@@ -1,6 +1,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -55,12 +56,23 @@ func (w *Writer) WriteError(err error, meta *Meta) error {
 		meta.RequestID = ce.RequestID
 	}
 
+	msg := exitcode.SanitizeText(ce.Message)
+	if ce.Cause != nil {
+		if causeStr := strings.TrimSpace(exitcode.SanitizeError(ce.Cause)); causeStr != "" {
+			if msg == "" {
+				msg = causeStr
+			} else if !strings.Contains(msg, causeStr) {
+				msg = msg + ": " + causeStr
+			}
+		}
+	}
+
 	env := Envelope{
 		SchemaVersion: SchemaVersion,
 		OK:            false,
 		Error: &ErrorBody{
 			Code:     ce.ErrCode,
-			Message:  ce.Message,
+			Message:  msg,
 			ExitCode: ce.Code,
 			Details:  ce.Details,
 		},
@@ -74,9 +86,9 @@ func (w *Writer) WriteError(err error, meta *Meta) error {
 	// Mirror a concise human-readable diagnostic line to stderr.
 	if w.ErrOut != nil {
 		if meta.RequestID != "" {
-			_, _ = fmt.Fprintf(w.ErrOut, "error [%s] (exit %d, requestId=%s): %s\n", ce.ErrCode, ce.Code, meta.RequestID, ce.Message)
+			_, _ = fmt.Fprintf(w.ErrOut, "error [%s] (exit %d, requestId=%s): %s\n", ce.ErrCode, ce.Code, meta.RequestID, msg)
 		} else {
-			_, _ = fmt.Fprintf(w.ErrOut, "error [%s] (exit %d): %s\n", ce.ErrCode, ce.Code, ce.Message)
+			_, _ = fmt.Fprintf(w.ErrOut, "error [%s] (exit %d): %s\n", ce.ErrCode, ce.Code, msg)
 		}
 	}
 	return nil
@@ -109,6 +121,7 @@ func (w *Writer) writeValue(env Envelope) error {
 		return exitcode.Wrap(exitcode.GeneralError, "DECODE_ERROR", "failed to prepare envelope for --jq", err)
 	}
 
+	var buf bytes.Buffer
 	iter := query.Run(generic)
 	for {
 		v, ok := iter.Next()
@@ -118,14 +131,21 @@ func (w *Writer) writeValue(env Envelope) error {
 		if jqErr, isErr := v.(error); isErr {
 			return exitcode.Wrap(exitcode.InvalidArgs, "JQ_EVAL_ERROR", fmt.Sprintf("failed evaluating --jq expression: %v", jqErr), jqErr)
 		}
-		if err := w.writeJSON(v); err != nil {
+		b, err := w.marshalJSON(v)
+		if err != nil {
 			return err
 		}
+		buf.Write(b)
+		buf.WriteByte('\n')
 	}
-	return nil
+	if buf.Len() == 0 {
+		return nil
+	}
+	_, err = w.Out.Write(buf.Bytes())
+	return err
 }
 
-func (w *Writer) writeJSON(v any) error {
+func (w *Writer) marshalJSON(v any) ([]byte, error) {
 	var (
 		b   []byte
 		err error
@@ -136,7 +156,15 @@ func (w *Writer) writeJSON(v any) error {
 		b, err = json.Marshal(v)
 	}
 	if err != nil {
-		return exitcode.Wrap(exitcode.GeneralError, "ENCODE_ERROR", "failed to encode JSON output", err)
+		return nil, exitcode.Wrap(exitcode.GeneralError, "ENCODE_ERROR", "failed to encode JSON output", err)
+	}
+	return b, nil
+}
+
+func (w *Writer) writeJSON(v any) error {
+	b, err := w.marshalJSON(v)
+	if err != nil {
+		return err
 	}
 	_, err = w.Out.Write(append(b, '\n'))
 	return err

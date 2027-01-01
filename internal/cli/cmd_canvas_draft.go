@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -28,6 +29,7 @@ const (
 	maxCanvasEdges           = 4000    // aligned with server CanvasProjectService.MAX_EDGES
 	maxCanvasAssetRefs       = 500     // aligned with server CanvasProjectService.MAX_ASSET_REFS
 	maxCanvasDraftAttempts   = 4       // initial CAS attempt + up to 3 conflict retries
+	canvasDraftBaseBackoff   = 100 * time.Millisecond
 
 	canvasNodeWidthGenerate = 400.0
 	canvasNodeHeightGen     = 514.0
@@ -138,7 +140,10 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 						idemKey, nil, false,
 					)
 				}
-				doc := normalizeCanvasDocMap(project["doc"])
+				doc, err := normalizeCanvasDocMap(project["doc"])
+				if err != nil {
+					return withCanvasDraftErrorDetails(err, idemKey, nil, false)
+				}
 
 				existingNodes, existingGroups, missingClientIDs, found, err := findExistingCanvasDraft(doc, draft, idemKey, inputHash)
 				if err != nil {
@@ -187,6 +192,15 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 				if err != nil {
 					if isCanvasVersionConflict(err, patchMeta) {
 						lastConflictErr = err
+						if attempt < maxCanvasDraftAttempts-1 {
+							backoff := canvasDraftBaseBackoff << attempt
+							if sleepErr := a.sleeper().Sleep(cmd.Context(), backoff); sleepErr != nil {
+								return withCanvasDraftErrorDetails(
+									exitcode.TimeoutError("CANVAS_DRAFT_RETRY_CANCELLED", "canvas draft CAS retry interrupted", nil),
+									idemKey, nil, false,
+								)
+							}
+						}
 						continue
 					}
 					return withCanvasDraftErrorDetails(err, idemKey, patchMeta, true)
@@ -407,20 +421,31 @@ func validateAndNormalizeDraftNode(node *canvasDraftNode, fieldPath string, seen
 	return nil
 }
 
-func normalizeCanvasDocMap(raw any) map[string]any {
+func normalizeCanvasDocMap(raw any) (map[string]any, error) {
 	doc := make(map[string]any)
-	if m, ok := raw.(map[string]any); ok {
+	if raw != nil {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return nil, exitcode.New(exitcode.GeneralError, "CANVAS_DOC_INVALID",
+				fmt.Sprintf("refusing to overwrite unexpected canvas doc type %T", raw))
+		}
 		for k, v := range m {
 			doc[k] = v
 		}
 	}
-	if _, ok := doc["nodes"].([]any); !ok {
+	if rawNodes, exists := doc["nodes"]; !exists || rawNodes == nil {
 		doc["nodes"] = []any{}
+	} else if _, ok := rawNodes.([]any); !ok {
+		return nil, exitcode.New(exitcode.GeneralError, "CANVAS_DOC_INVALID",
+			fmt.Sprintf("refusing to overwrite unexpected canvas doc.nodes type %T", rawNodes))
 	}
-	if _, ok := doc["edges"].([]any); !ok {
+	if rawEdges, exists := doc["edges"]; !exists || rawEdges == nil {
 		doc["edges"] = []any{}
+	} else if _, ok := rawEdges.([]any); !ok {
+		return nil, exitcode.New(exitcode.GeneralError, "CANVAS_DOC_INVALID",
+			fmt.Sprintf("refusing to overwrite unexpected canvas doc.edges type %T", rawEdges))
 	}
-	return doc
+	return doc, nil
 }
 
 func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKey, inputHash string) ([]canvasDraftNodeMapping, []canvasDraftGroupMapping, []string, bool, error) {
@@ -1000,7 +1025,7 @@ func withCanvasDraftErrorDetails(err error, idemKey string, patchMeta *api.Respo
 
 func isCanvasDraftOutcomeUnknown(err error, meta *api.ResponseMeta) bool {
 	if meta != nil {
-		return meta.StatusCode >= http.StatusInternalServerError || meta.StatusCode < http.StatusMultipleChoices
+		return meta.StatusCode == http.StatusRequestTimeout || meta.StatusCode >= http.StatusInternalServerError || meta.StatusCode < http.StatusMultipleChoices
 	}
 	switch exitcode.AsCoded(err).ErrCode {
 	case "NETWORK_ERROR", "REQUEST_TIMEOUT", "RESPONSE_READ_ERROR":

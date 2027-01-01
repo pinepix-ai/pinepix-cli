@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 
@@ -49,8 +48,8 @@ func (a *App) newDramaQuoteCmd() *cobra.Command {
 			raw := []byte(jobsRaw)
 			if jobsFile != "" {
 				var err error
-				if raw, err = os.ReadFile(jobsFile); err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", "failed reading --jobs-file", err)
+				if raw, err = readBoundedFile(jobsFile, defaultMaxLocalInputFileBytes, "FILE_NOT_FOUND", "--jobs-file"); err != nil {
+					return err
 				}
 			}
 			if len(raw) > 0 {

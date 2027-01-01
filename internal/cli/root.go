@@ -148,7 +148,8 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 func (a *App) startUpdateCheck(ctx context.Context, args []string) func() {
 	a.updateResult = func() update.Result { return update.Result{} }
 	// Shell completion must stay silent; upgrade performs its own live lookup.
-	if a.Updates == nil || (len(args) > 0 && (args[0] == "completion" || strings.HasPrefix(args[0], "__complete") || args[0] == "upgrade" || args[0] == "update")) {
+	firstCmd := firstCommandArg(args)
+	if a.Updates == nil || firstCmd == "completion" || strings.HasPrefix(firstCmd, "__complete") || firstCmd == "upgrade" || firstCmd == "update" {
 		return func() {}
 	}
 	ch := make(chan update.Result, 1)
@@ -162,6 +163,31 @@ func (a *App) startUpdateCheck(ctx context.Context, args []string) func() {
 			_, _ = fmt.Fprintln(a.ErrOut, upgradeHint(a.currentVersion(), r.Latest))
 		}
 	}
+}
+
+// firstCommandArg returns the first non-flag subcommand token in args, skipping known root global flags.
+func firstCommandArg(args []string) string {
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			return tok
+		}
+		// Skip value token for root persistent flags that take a separate argument.
+		if strings.Contains(tok, "=") {
+			continue
+		}
+		switch tok {
+		case "-o", "--output", "--jq", "--profile", "--base-url", "--credit-ceiling", "--idempotency-key", "--task", "--task-credit-budget":
+			i++
+		}
+	}
+	return ""
 }
 
 func upgradeHint(current, latest string) string {
