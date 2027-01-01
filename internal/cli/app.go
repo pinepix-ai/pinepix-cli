@@ -151,21 +151,8 @@ func (a *App) resolveProfileAndBaseURL() (string, string, *config.Config, error)
 	if err != nil {
 		return "", "", nil, exitcode.Wrap(exitcode.GeneralError, "CONFIG_LOAD_ERROR", "failed loading CLI config", err)
 	}
-	profileName := strings.TrimSpace(a.flags.Profile)
-	if profileName == "" {
-		profileName = strings.TrimSpace(a.getenv(config.EnvProfile))
-	}
-	if profileName == "" {
-		profileName = cfg.ResolveProfileName("")
-	}
-
-	baseURL := strings.TrimSpace(a.flags.BaseURL)
-	if baseURL == "" {
-		baseURL = strings.TrimSpace(a.getenv(config.EnvBaseURL))
-	}
-	if baseURL == "" {
-		baseURL = cfg.ResolveBaseURL("", profileName)
-	}
+	profileName := cfg.ResolveProfileNameWithEnv(a.flags.Profile, a.getenv)
+	baseURL := cfg.ResolveBaseURLWithEnv(a.flags.BaseURL, profileName, a.getenv)
 	baseURL = strings.TrimRight(baseURL, "/")
 	return profileName, baseURL, cfg, nil
 }

@@ -3,10 +3,10 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +22,9 @@ const (
 	remakesPath = "/v1/remakes"
 
 	// The server applies a finished job to its project asynchronously, normally within seconds.
-	remakeSettleInterval = 2 * time.Second
-	remakeSettleTimeout  = 2 * time.Minute
+	remakeSettleInterval            = 2 * time.Second
+	remakeSettleTimeout             = 2 * time.Minute
+	remakeSettleMaxTransientRetries = 5
 )
 
 type remakeProject struct {
@@ -118,10 +119,14 @@ func (a *App) submitRemakeJob(
 	wait waitOptions,
 	pending func(*remakeProject, string) bool,
 ) error {
+	var totalDeadline time.Time
+	if wait.timeout > 0 {
+		totalDeadline = a.clock().Now().Add(wait.timeout)
+	}
 	return a.submitBillableJobThen(cmd.Context(), cmd.CommandPath(), endpoint, payload,
 		wait.noWait, wait.interval, wait.timeout,
 		func(ctx context.Context, client *api.Client, job *api.Job) (map[string]any, error) {
-			project, err := a.waitRemakeSettled(ctx, client, remakeID, job.JobID, pending)
+			project, err := a.waitRemakeSettled(ctx, client, remakeID, job.JobID, totalDeadline, pending)
 			if err != nil {
 				return nil, err
 			}
@@ -133,31 +138,67 @@ func (a *App) waitRemakeSettled(
 	ctx context.Context,
 	client *api.Client,
 	remakeID, jobID string,
+	totalDeadline time.Time,
 	pending func(*remakeProject, string) bool,
 ) (*remakeProject, error) {
 	clk := a.clock()
+	slp := a.sleeper()
 	deadline := clk.Now().Add(remakeSettleTimeout)
+	if !totalDeadline.IsZero() && totalDeadline.Before(deadline) {
+		deadline = totalDeadline
+	}
+	settleTimeoutErr := func(msg string) error {
+		return exitcode.TimeoutError("REMAKE_SYNC_TIMEOUT", msg, map[string]any{
+			"remakeId":   remakeID,
+			"jobId":      jobID,
+			"nextAction": "pinepix remake step get " + remakeID + " --output json",
+		})
+	}
+	transientErrors := 0
 	for {
 		var project remakeProject
 		_, err := client.DoJSON(ctx, http.MethodGet, remakePath(remakeID), nil, &project, nil)
-		if err == nil && !pending(&project, jobID) {
-			return &project, nil
-		}
-		if err != nil && !api.IsRetryablePollError(err) {
-			return nil, err
-		}
-		if clk.Now().Before(deadline) {
-			if a.sleeper().Sleep(ctx, remakeSettleInterval) == nil {
-				continue
+		if err == nil {
+			transientErrors = 0
+			if !pending(&project, jobID) {
+				return &project, nil
 			}
+		} else {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, settleTimeoutErr("waiting for remake state sync was cancelled; check it with `pinepix remake step get` without resubmitting")
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, settleTimeoutErr("the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting")
+			}
+			if !api.IsRetryablePollError(err) || transientErrors >= remakeSettleMaxTransientRetries {
+				if exitcode.CodeOf(err) == exitcode.Timeout {
+					return nil, settleTimeoutErr("the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting")
+				}
+				return nil, exitcode.AddDetails(err, map[string]any{
+					"remakeId":   remakeID,
+					"jobId":      jobID,
+					"nextAction": "pinepix remake step get " + remakeID + " --output json",
+				})
+			}
+			transientErrors++
 		}
-		return nil, exitcode.TimeoutError("REMAKE_SYNC_TIMEOUT",
-			"the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting",
-			map[string]any{
-				"remakeId":   remakeID,
-				"jobId":      jobID,
-				"nextAction": "pinepix remake step get " + remakeID + " --output json",
-			})
+		remaining := deadline.Sub(clk.Now())
+		if remaining <= 0 {
+			return nil, settleTimeoutErr("the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting")
+		}
+		waitDur := remakeSettleInterval
+		if transientErrors > 0 {
+			waitDur = remakeSettleInterval * time.Duration(transientErrors)
+		}
+		if waitDur > remaining {
+			waitDur = remaining
+		}
+		if sleepErr := slp.Sleep(ctx, waitDur); sleepErr != nil {
+			if errors.Is(sleepErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+				return nil, settleTimeoutErr("waiting for remake state sync was cancelled; check it with `pinepix remake step get` without resubmitting")
+			}
+			return nil, settleTimeoutErr("the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting")
+		}
 	}
 }
 
@@ -450,6 +491,9 @@ func (a *App) newRemakeStepListCmd() *cobra.Command {
 		Short: "List all remakes, both managed and step-by-step (GET /v1/remakes)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(limit, 1, 0); err != nil {
+				return err
+			}
 			query := url.Values{"limit": {strconv.Itoa(limit)}}
 			if c := strings.TrimSpace(cursor); c != "" {
 				query.Set("cursor", c)
@@ -721,10 +765,24 @@ func (a *App) newRemakeStepStoryboardCmd() *cobra.Command {
 		Short: "Paid step: draw storyboard images for one segment, or for all segments that lack one (POST /v1/remakes/{id}/...)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(segments) != 1 {
-				return a.submitStoryboardBatch(cmd, args[0], segments, regenerate)
+			cleanedSegments := make([]string, 0, len(segments))
+			for _, raw := range segments {
+				seg := strings.TrimSpace(raw)
+				if seg == "" {
+					return exitcode.InvalidArg("--segment must not contain empty segment IDs")
+				}
+				cleanedSegments = append(cleanedSegments, seg)
 			}
-			segment := strings.TrimSpace(segments[0])
+			if cmd.Flags().Changed("segment") && len(cleanedSegments) == 0 {
+				return exitcode.InvalidArg("--segment must not be empty")
+			}
+			if len(cleanedSegments) != 1 {
+				if cmd.Flags().Changed("timeout") || cmd.Flags().Changed("interval") {
+					return exitcode.InvalidArg("--timeout and --interval apply only when targeting a single --segment (batch mode returns without waiting)")
+				}
+				return a.submitStoryboardBatch(cmd, args[0], cleanedSegments, regenerate)
+			}
+			segment := cleanedSegments[0]
 			return a.submitRemakeJob(cmd, args[0], remakePath(args[0], "segments", segment, "storyboard"),
 				map[string]any{}, wait, func(p *remakeProject, jobID string) bool {
 					s := p.segment(segment)
@@ -763,11 +821,20 @@ func (a *App) submitStoryboardBatch(cmd *cobra.Command, remakeID string, segment
 		return err
 	}
 	var estimated int64
+	quoted := map[string]bool{}
 	targets := map[string]bool{}
 	for _, s := range quote.Segments {
+		quoted[s.SegmentID] = true
 		if regenerate || !s.StoryboardReady {
 			estimated += s.StoryboardCredits
 			targets[s.SegmentID] = true
+		}
+	}
+	if len(segmentIDs) > 0 {
+		for _, id := range segmentIDs {
+			if !quoted[id] {
+				return exitcode.InvalidArg(fmt.Sprintf("unknown or invalid batch target segment %q", id))
+			}
 		}
 	}
 
@@ -940,9 +1007,9 @@ func (a *App) newRemakeStepDeliverCmd() *cobra.Command {
 				payload["burnSubtitle"] = burnSubtitle
 			}
 			if path := strings.TrimSpace(srtFile); path != "" {
-				srt, err := os.ReadFile(path)
+				srt, err := readBoundedFile(path, defaultMaxLocalInputFileBytes, "SRT_READ_ERROR", "--srt-file")
 				if err != nil {
-					return exitcode.Wrap(exitcode.InvalidArgs, "SRT_READ_ERROR", "failed to read --srt-file", err)
+					return err
 				}
 				payload["subtitleSrt"] = string(srt)
 			}

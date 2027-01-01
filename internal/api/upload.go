@@ -20,6 +20,7 @@ import (
 )
 
 // StageSourcesConcurrent stages multiple local files or URLs concurrently while preserving input order.
+// On the first failure, sibling goroutines are cancelled immediately to avoid orphan staged assets.
 func (c *Client) StageSourcesConcurrent(ctx context.Context, sources []string, dryRun bool, concurrency int) ([]*StagedAssetResult, *ResponseMeta, error) {
 	if len(sources) == 0 {
 		return nil, &ResponseMeta{}, nil
@@ -31,9 +32,16 @@ func (c *Client) StageSourcesConcurrent(ctx context.Context, sources []string, d
 		concurrency = len(sources)
 	}
 
+	stageCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	results := make([]*StagedAssetResult, len(sources))
 	metas := make([]*ResponseMeta, len(sources))
 	errs := make([]error, len(sources))
+
+	var firstErrMu sync.Mutex
+	var firstErr error
+	var firstMeta *ResponseMeta
 
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
@@ -41,15 +49,37 @@ func (c *Client) StageSourcesConcurrent(ctx context.Context, sources []string, d
 		wg.Add(1)
 		go func(idx int, s string) {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-stageCtx.Done():
+				errs[idx] = stageCtx.Err()
+				return
+			}
 			defer func() { <-sem }()
-			res, meta, err := c.StageSource(ctx, s, dryRun)
+			if stageCtx.Err() != nil {
+				errs[idx] = stageCtx.Err()
+				return
+			}
+			res, meta, err := c.StageSource(stageCtx, s, dryRun)
 			results[idx] = res
 			metas[idx] = meta
 			errs[idx] = err
+			if err != nil {
+				firstErrMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+					firstMeta = meta
+					cancel()
+				}
+				firstErrMu.Unlock()
+			}
 		}(i, src)
 	}
 	wg.Wait()
+
+	if firstErr != nil {
+		return nil, firstMeta, firstErr
+	}
 
 	var lastMeta *ResponseMeta
 	for i := range sources {
@@ -150,6 +180,13 @@ func sanitizeNetError(err error) error {
 	return err
 }
 
+func (c *Client) maxRemoteFetchBytes() int64 {
+	if c.MaxRemoteFetchBytes > 0 {
+		return c.MaxRemoteFetchBytes
+	}
+	return DefaultMaxRemoteFetchBytes
+}
+
 func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string, func(), error) {
 	safeURL := sanitizeURL(rawURL)
 	u, err := url.Parse(rawURL)
@@ -163,21 +200,23 @@ func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string,
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
-	dlClient := c.UploadClient
-	if dlClient == nil {
-		dlClient = c.HTTPClient
-	}
-	if dlClient == nil {
-		dlClient = http.DefaultClient
-	}
+	dlClient := c.effectiveUploadClient()
 	resp, err := dlClient.Do(req)
 	if err != nil {
+		if isTransportTimeoutOrCancel(ctx, err) {
+			return "", nil, mapTransportError(ctx, err, "URL_FETCH_FAILED", fmt.Sprintf("failed downloading %q", safeURL))
+		}
 		safeErr := sanitizeNetError(err)
 		return "", nil, exitcode.Wrap(exitcode.GeneralError, "URL_FETCH_FAILED", fmt.Sprintf("failed downloading %q: %v", safeURL, safeErr), safeErr)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", nil, exitcode.New(exitcode.GeneralError, "URL_FETCH_HTTP_ERROR", fmt.Sprintf("fetching %q returned HTTP %d", safeURL, resp.StatusCode))
+	}
+	maxBytes := c.maxRemoteFetchBytes()
+	if resp.ContentLength > maxBytes {
+		return "", nil, exitcode.New(exitcode.InvalidArgs, "URL_FETCH_TOO_LARGE",
+			fmt.Sprintf("remote URL %q (%d bytes) exceeds maximum allowed staging size (%d bytes)", safeURL, resp.ContentLength, maxBytes))
 	}
 
 	baseName := path.Base(u.Path)
@@ -202,14 +241,22 @@ func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string,
 		cleanup()
 		return "", nil, exitcode.Wrap(exitcode.GeneralError, "TEMP_FILE_ERROR", "failed creating temp staging file", err)
 	}
-	written, err := io.Copy(f, resp.Body)
+	written, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
 	closeErr := f.Close()
 	if err != nil || closeErr != nil {
 		cleanup()
+		if err != nil && isTransportTimeoutOrCancel(ctx, err) {
+			return "", nil, mapTransportError(ctx, err, "URL_FETCH_STREAM_ERROR", "failed saving fetched media URL")
+		}
 		if err == nil {
 			err = closeErr
 		}
 		return "", nil, exitcode.Wrap(exitcode.GeneralError, "URL_FETCH_STREAM_ERROR", "failed saving fetched media URL", err)
+	}
+	if written > maxBytes {
+		cleanup()
+		return "", nil, exitcode.New(exitcode.InvalidArgs, "URL_FETCH_TOO_LARGE",
+			fmt.Sprintf("remote URL %q exceeded maximum allowed staging size (%d bytes)", safeURL, maxBytes))
 	}
 	if written <= 0 {
 		cleanup()
@@ -353,7 +400,7 @@ func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int6
 	if err != nil {
 		return exitcode.Wrap(exitcode.GeneralError, "FILE_OPEN_ERROR", "failed opening file for upload", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	method := strings.ToUpper(strings.TrimSpace(ticket.Method))
 	if method == "" {
@@ -377,20 +424,17 @@ func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int6
 		req.Header.Set(k, v)
 	}
 
-	uploadClient := c.UploadClient
-	if uploadClient == nil {
-		uploadClient = c.HTTPClient
-	}
-	if uploadClient == nil {
-		uploadClient = http.DefaultClient
-	}
+	uploadClient := c.effectiveUploadClient()
 
 	resp, err := uploadClient.Do(req)
 	if err != nil {
+		if isTransportTimeoutOrCancel(ctx, err) {
+			return mapTransportError(ctx, err, "UPLOAD_FAILED", "presigned upload failed")
+		}
 		safeErr := sanitizeNetError(err)
 		return exitcode.Wrap(exitcode.GeneralError, "UPLOAD_FAILED", fmt.Sprintf("presigned upload failed: %v", safeErr), safeErr)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
@@ -442,38 +486,67 @@ func (c *Client) downloadAtomic(
 		return nil, exitcode.InvalidArg("download URL is empty")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
-	if err != nil {
-		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_REQUEST_ERROR", "failed creating download request", sanitizeNetError(err))
-	}
-	if c.UserAgent != "" {
-		req.Header.Set("User-Agent", c.UserAgent)
-	}
+	var token string
 	if sendAuth && c.AuthProvider != nil {
-		token, err := c.AuthProvider(ctx)
+		var err error
+		token, err = c.AuthProvider(ctx)
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	dlClient := c.effectiveUploadClient()
+	doDownload := func(bearer string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+		if err != nil {
+			return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_REQUEST_ERROR", "failed creating download request", sanitizeNetError(err))
+		}
+		if c.UserAgent != "" {
+			req.Header.Set("User-Agent", c.UserAgent)
+		}
+		if sendAuth && bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := dlClient.Do(req)
+		if err != nil {
+			if isTransportTimeoutOrCancel(ctx, err) {
+				return nil, mapTransportError(ctx, err, "DOWNLOAD_FAILED", "download failed")
+			}
+			safeErr := sanitizeNetError(err)
+			return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_FAILED", fmt.Sprintf("download failed: %v", safeErr), safeErr)
+		}
+		return resp, nil
+	}
+
+	resp, err := doDownload(token)
+	if err != nil {
+		return nil, err
+	}
+
+	// Refresh OAuth token once and retry when an authenticated same-origin download receives HTTP 401.
+	if resp.StatusCode == http.StatusUnauthorized && sendAuth && c.OnUnauthorized != nil {
+		_ = resp.Body.Close()
+		refreshCtx := ctx
 		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+			refreshCtx = context.WithValue(ctx, failedTokenContextKey{}, token)
+		}
+		newToken, refreshed, refreshErr := c.OnUnauthorized(refreshCtx)
+		if refreshErr != nil {
+			return nil, refreshErr
+		}
+		if !refreshed || newToken == "" {
+			return nil, exitcode.AuthError("AUTH_REQUIRED", fmt.Sprintf("download %q returned HTTP %d", sanitizeURL(downloadURL), http.StatusUnauthorized))
+		}
+		resp, err = doDownload(newToken)
+		if err != nil {
+			return nil, err
 		}
 	}
+	defer func() { _ = resp.Body.Close() }()
 
-	dlClient := c.UploadClient
-	if dlClient == nil {
-		dlClient = c.HTTPClient
+	if resp.StatusCode == http.StatusUnauthorized && sendAuth {
+		return nil, exitcode.AuthError("AUTH_REQUIRED", fmt.Sprintf("download %q returned HTTP %d", sanitizeURL(downloadURL), resp.StatusCode))
 	}
-	if dlClient == nil {
-		dlClient = http.DefaultClient
-	}
-
-	resp, err := dlClient.Do(req)
-	if err != nil {
-		safeErr := sanitizeNetError(err)
-		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_FAILED", fmt.Sprintf("download failed: %v", safeErr), safeErr)
-	}
-	defer resp.Body.Close()
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, exitcode.New(exitcode.GeneralError, "DOWNLOAD_HTTP_ERROR", fmt.Sprintf("download %q returned HTTP %d", sanitizeURL(downloadURL), resp.StatusCode))
 	}
@@ -503,7 +576,14 @@ func (c *Client) downloadAtomic(
 	written, err := io.Copy(io.MultiWriter(tmp, hasher), resp.Body)
 	if err != nil {
 		_ = tmp.Close()
+		if isTransportTimeoutOrCancel(ctx, err) {
+			return nil, mapTransportError(ctx, err, "DOWNLOAD_STREAM_ERROR", "failed streaming download to disk")
+		}
 		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_STREAM_ERROR", "failed streaming download to disk", err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return nil, exitcode.Wrap(exitcode.GeneralError, "FILE_CHMOD_ERROR", "failed setting permissions on downloaded file", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return nil, exitcode.Wrap(exitcode.GeneralError, "FILE_CLOSE_ERROR", "failed closing downloaded file", err)
@@ -529,11 +609,11 @@ func inspectLocalFile(filePath string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	head := make([]byte, 512)
 	n, err := f.Read(head)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return "", "", err
 	}
 

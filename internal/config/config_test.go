@@ -67,3 +67,33 @@ func TestConfigStoreRoundTripAndPrecedence(t *testing.T) {
 		t.Fatalf("config file must never contain secret fields: %s", string(raw))
 	}
 }
+
+func TestConfigResolveDoesNotLeakHostEnv(t *testing.T) {
+	t.Setenv(EnvProfile, "host-leaked-profile")
+	t.Setenv(EnvBaseURL, "https://host-leaked.invalid")
+
+	cfg := Default()
+	if got := cfg.ResolveProfileName(""); got != DefaultProfileName {
+		t.Fatalf("ResolveProfileName must not read host os.Getenv directly, got %q", got)
+	}
+	if got := cfg.ResolveBaseURL("", DefaultProfileName); got != DefaultBaseURL {
+		t.Fatalf("ResolveBaseURL must not read host os.Getenv directly, got %q", got)
+	}
+
+	injected := func(k string) string {
+		switch k {
+		case EnvProfile:
+			return "injected-prof"
+		case EnvBaseURL:
+			return "https://injected.example/"
+		default:
+			return ""
+		}
+	}
+	if got := cfg.ResolveProfileNameWithEnv("", injected); got != "injected-prof" {
+		t.Fatalf("ResolveProfileNameWithEnv mismatch: got %q", got)
+	}
+	if got := cfg.ResolveBaseURLWithEnv("", "injected-prof", injected); got != "https://injected.example" {
+		t.Fatalf("ResolveBaseURLWithEnv mismatch: got %q", got)
+	}
+}

@@ -1,0 +1,74 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - forbidigo
+    - gocritic
+    - staticcheck
+  settings:
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^http\.DefaultClient$'
+          msg: "do not use http.DefaultClient; construct an http.Client with an explicit timeout"
+        - pattern: '^time\.Sleep$'
+          msg: "do not call time.Sleep; inject auth.Sleeper so waits respect context cancellation and tests run instantaneously"
+        - pattern: '^time\.Now$'
+          msg: "do not call time.Now directly in business logic; inject auth.Clock or a Now func"
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+      disabled-checks:
+        - hugeParam
+        - rangeValCopy
+        - sprintfQuotedString
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1003
+        - -ST1020
+        - -ST1021
+        - -ST1022
+  exclusions:
+    rules:
+      - path: _test\.go$
+        linters:
+          - errcheck
+          - bodyclose
+          - gocritic
+      - path: _test\.go$
+        text: "do not call time\\.Now"
+        linters:
+          - forbidigo
+      - path: internal/auth/device\.go$
+        text: "do not call time\\.Now"
+        linters:
+          - forbidigo
+      - path: internal/cli/app\.go$
+        text: "do not call time\\.Now"
+        linters:
+          - forbidigo
+      - path: internal/update/update\.go$
+        text: "do not call time\\.Now"
+        linters:
+          - forbidigo
+      - path: internal/update/upgrade\.go$
+        text: "SA1019:.*TypeRegA"
+        linters:
+          - staticcheck

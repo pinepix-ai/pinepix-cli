@@ -55,6 +55,9 @@ func (a *App) newCreditsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := validateLimit(limit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
@@ -66,9 +69,7 @@ func (a *App) newCreditsCmd() *cobra.Command {
 			if dir := strings.ToUpper(strings.TrimSpace(direction)); dir != "" {
 				q.Set("direction", dir)
 			}
-			if limit > 0 {
-				q.Set("limit", strconv.Itoa(limit))
-			}
+			q.Set("limit", strconv.Itoa(limit))
 			if cursor != "" {
 				q.Set("cursor", cursor)
 			}
@@ -171,15 +172,15 @@ func (a *App) newModelCmd() *cobra.Command {
 
 func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("# Pine Pix Model Guide: `%s`\n\n", modelKey))
+	fmt.Fprintf(&b, "# Pine Pix Model Guide: `%s`\n\n", modelKey)
 	b.WriteString("Generated dynamically from `GET /v1/open/capabilities`.\n\n")
 	if models, ok := resp["models"].([]any); ok && len(models) > 0 {
 		if m, ok := models[0].(map[string]any); ok {
 			if name := resolveModelDisplayName(m); name != "" {
-				b.WriteString(fmt.Sprintf("- **Name**: %s\n", name))
+				fmt.Fprintf(&b, "- **Name**: %s\n", name)
 			}
 			if modality, _ := m["modality"].(string); modality != "" {
-				b.WriteString(fmt.Sprintf("- **Modality**: `%s`\n", modality))
+				fmt.Fprintf(&b, "- **Modality**: `%s`\n", modality)
 			}
 			if caps, ok := m["capabilities"].([]any); ok && len(caps) > 0 {
 				var capStrs []string
@@ -196,11 +197,11 @@ func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
 			modality, _ := m["modality"].(string)
 			switch strings.ToUpper(modality) {
 			case "VIDEO":
-				b.WriteString(fmt.Sprintf("pinepix estimate --type video --model %s --duration 5 --output json\n", modelKey))
-				b.WriteString(fmt.Sprintf("pinepix video run --model %s --prompt \"...\" --duration 5 --no-wait --output json\n", modelKey))
+				fmt.Fprintf(&b, "pinepix estimate --type video --model %s --duration 5 --output json\n", modelKey)
+				fmt.Fprintf(&b, "pinepix video run --model %s --prompt \"...\" --duration 5 --no-wait --output json\n", modelKey)
 			default:
-				b.WriteString(fmt.Sprintf("pinepix estimate --type image --model %s --resolution 1K --output json\n", modelKey))
-				b.WriteString(fmt.Sprintf("pinepix image run --model %s --prompt \"...\" --resolution 1K --out ./out.png --output json\n", modelKey))
+				fmt.Fprintf(&b, "pinepix estimate --type image --model %s --resolution 1K --output json\n", modelKey)
+				fmt.Fprintf(&b, "pinepix image run --model %s --prompt \"...\" --resolution 1K --out ./out.png --output json\n", modelKey)
 			}
 			b.WriteString("```\n")
 		}

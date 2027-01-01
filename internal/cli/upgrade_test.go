@@ -219,8 +219,8 @@ func TestUpgradeCommandCheckDryRunConfirmAndExecute(t *testing.T) {
 		t.Fatalf("non-HTTPS non-loopback --cdn-base-url must exit 2, got %d stdout=%s", code, out.String())
 	}
 	out.Reset()
-	if code := app.Execute(context.Background(), []string{"upgrade", "--version", "0.7.0", "--base-url", "http://files.example.com/v0.7.0"}); code != exitcode.InvalidArgs {
-		t.Fatalf("non-HTTPS non-loopback --base-url must exit 2, got %d stdout=%s", code, out.String())
+	if code := app.Execute(context.Background(), []string{"upgrade", "--version", "0.7.0", "--manifest-base-url", "http://files.example.com/v0.7.0"}); code != exitcode.InvalidArgs {
+		t.Fatalf("non-HTTPS non-loopback --manifest-base-url must exit 2, got %d stdout=%s", code, out.String())
 	}
 
 	// 6. Now at target version (MarkInstalled already updated Checker), upgrade without --yes succeeds as a no-op.

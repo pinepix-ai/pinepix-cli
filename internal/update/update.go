@@ -228,6 +228,8 @@ func (c *Checker) fetch(ctx context.Context, timeout time.Duration) (string, err
 	return fetchLatestText(ctx, c.Client, targetURL, timeout)
 }
 
+var defaultUpdateHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func fetchLatestText(ctx context.Context, client *http.Client, targetURL string, timeout time.Duration) (string, error) {
 	if err := validateDownloadURL(targetURL, "latest release URL"); err != nil {
 		return "", err
@@ -237,6 +239,9 @@ func fetchLatestText(ctx context.Context, client *http.Client, targetURL string,
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return "", err
+	}
+	if client == nil {
+		client = defaultUpdateHTTPClient
 	}
 	resp, err := safeDownloadClient(client).Do(req)
 	if err != nil {

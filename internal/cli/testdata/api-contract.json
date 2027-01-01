@@ -12,9 +12,16 @@
   },
   "GET /v1/assets": {
     "query": [
+      "background",
+      "cursor",
+      "favorite",
+      "keyword",
       "kind",
       "limit",
-      "sort"
+      "origin",
+      "sort",
+      "sourceBizType",
+      "sourceJobType"
     ]
   },
   "GET /v1/assets/{id}": {},
@@ -22,6 +29,7 @@
   "GET /v1/audio/tts/catalog": {},
   "GET /v1/canvas-projects": {
     "query": [
+      "cursor",
       "limit"
     ]
   },
@@ -33,24 +41,31 @@
   },
   "GET /v1/characters": {
     "query": [
-      "limit"
+      "cursor",
+      "limit",
+      "status"
     ]
   },
   "GET /v1/characters/voices": {
     "query": [
-      "lang"
+      "gender",
+      "lang",
+      "tag"
     ]
   },
   "GET /v1/characters/{id}": {},
   "GET /v1/credits": {},
   "GET /v1/credits/ledger": {
     "query": [
+      "cursor",
+      "direction",
       "limit",
       "scope"
     ]
   },
   "GET /v1/drama/projects": {
     "query": [
+      "cursor",
       "limit"
     ]
   },
@@ -60,6 +75,7 @@
   "GET /v1/drama/projects/{projectId}/episodes/{episodeNumber}/shots/{shotId}/video-spec": {},
   "GET /v1/jobs": {
     "query": [
+      "cursor",
       "limit",
       "status"
     ]
@@ -73,6 +89,7 @@
       "errorMessage"
     ]
   },
+  "GET /v1/me": {},
   "GET /v1/open/briefing": {
     "response": [
       "defaultModels"
@@ -96,12 +113,14 @@
   },
   "GET /v1/product-plans": {
     "query": [
+      "cursor",
       "limit"
     ]
   },
   "GET /v1/product-plans/{id}": {},
   "GET /v1/products": {
     "query": [
+      "cursor",
       "keyword",
       "limit"
     ]
@@ -109,17 +128,25 @@
   "GET /v1/products/{id}": {},
   "GET /v1/remakes": {
     "query": [
+      "cursor",
       "limit"
     ]
   },
   "GET /v1/remakes/managed": {
     "query": [
+      "cursor",
       "limit",
       "sort"
     ]
   },
   "GET /v1/remakes/managed/{id}": {},
   "GET /v1/remakes/options": {},
+  "GET /v1/remakes/source-people": {
+    "query": [
+      "language",
+      "sourceAssetId"
+    ]
+  },
   "GET /v1/remakes/{id}": {
     "response": [
       "id",
@@ -142,20 +169,33 @@
   "GET /v1/team": {},
   "GET /v1/team/assets": {
     "query": [
+      "cursor",
+      "folderId",
       "limit"
     ]
   },
   "GET /v1/team/folders": {},
   "GET /v1/videos/dub/voices": {},
-  "GET /v1/videos/translate/languages": {},
+  "GET /v1/videos/translate/languages": {
+    "query": [
+      "provider"
+    ]
+  },
   "GET /v1/videos/translate/quote": {
     "query": [
       "assetId",
-      "burnSubtitle"
+      "burnSubtitle",
+      "enableLipsync",
+      "eraseOriginalSubtitle",
+      "provider",
+      "subtitleSource"
     ]
   },
   "GET /v1/videos/translate/tasks": {},
   "GET /v1/videos/translate/tasks/{taskId}": {},
+  "GET /v1/videos/translate/tasks/{taskId}/audio": {},
+  "GET /v1/videos/translate/tasks/{taskId}/subtitle": {},
+  "GET /v1/videos/translations/{jobId}/audio": {},
   "GET /v1/videos/translations/{jobId}/subtitle": {},
   "GET /v1/videos/voice-replace/voices": {
     "query": [
@@ -255,6 +295,39 @@
     "body": {
       "text": "string",
       "voiceId": "string"
+    }
+  },
+  "POST /v1/auth/device/code": {
+    "body": {
+      "clientName": "string",
+      "deviceLabel": "string",
+      "hostPlatform": "string",
+      "scopes": "array",
+      "scopes[]": "string"
+    }
+  },
+  "POST /v1/auth/device/logout": {
+    "requiredBody": [
+      "refreshToken"
+    ],
+    "body": {
+      "refreshToken": "string"
+    }
+  },
+  "POST /v1/auth/device/refresh": {
+    "requiredBody": [
+      "refreshToken"
+    ],
+    "body": {
+      "refreshToken": "string"
+    }
+  },
+  "POST /v1/auth/device/token": {
+    "requiredBody": [
+      "deviceCode"
+    ],
+    "body": {
+      "deviceCode": "string"
     }
   },
   "POST /v1/canvas-projects": {
@@ -791,6 +864,12 @@
     "body": {
       "assetId": "int64",
       "burnSubtitle": "boolean",
+      "enableLipsync": "boolean",
+      "eraseOriginalSubtitle": "boolean",
+      "provider": "string:TENCENT_MPS|HEYGEN|SELF_PIPELINE",
+      "sourceLanguage": "string",
+      "speakerNum": "integer",
+      "subtitleSource": "string:OCR|ASR",
       "targetLanguage": "string"
     }
   },
@@ -802,12 +881,20 @@
     ],
     "body": {
       "assetId": "int64",
+      "burnSubtitle": "boolean",
+      "enableLipsync": "boolean",
+      "eraseOriginalSubtitle": "boolean",
+      "preserveBackgroundAudio": "boolean",
+      "sourceLanguage": "string",
       "speakerNum": "integer",
       "targetLanguage": "string"
     }
   },
   "POST /v1/videos/translate/tasks/{taskId}/resume": {
-    "idempotencyKey": "required"
+    "idempotencyKey": "required",
+    "body": {
+      "expectedCredits": "int64"
+    }
   },
   "POST /v1/videos/translate/tasks/{taskId}/review/cancel": {},
   "POST /v1/videos/translate/tasks/{taskId}/review/confirm": {
@@ -838,6 +925,36 @@
       "provider": "string:TENCENT_MPS|MINIMAX",
       "srcLang": "string",
       "voiceId": "string"
+    }
+  },
+  "PUT /v1/drama/projects/{projectId}/bible": {
+    "requiredBody": [
+      "bible",
+      "version"
+    ],
+    "body": {
+      "bible": "object",
+      "version": "integer"
+    }
+  },
+  "PUT /v1/drama/projects/{projectId}/episodes/{episodeNumber}/script": {
+    "requiredBody": [
+      "script",
+      "version"
+    ],
+    "body": {
+      "script": "object",
+      "version": "integer"
+    }
+  },
+  "PUT /v1/drama/projects/{projectId}/episodes/{episodeNumber}/storyboard": {
+    "requiredBody": [
+      "storyboard",
+      "version"
+    ],
+    "body": {
+      "storyboard": "object",
+      "version": "integer"
     }
   }
 }

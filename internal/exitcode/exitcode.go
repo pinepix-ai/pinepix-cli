@@ -3,7 +3,90 @@ package exitcode
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 )
+
+var (
+	urlTokenPattern      = regexp.MustCompile(`https?://[^\s"'<>()]+`)
+	bearerTokenPattern   = regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
+	apiKeySecretPattern  = regexp.MustCompile(`\bpk_[A-Za-z0-9_-]{12,}\b`)
+	querySecretKVPattern = regexp.MustCompile(`(?i)((?:access_token|refresh_token|api_key|apikey|token|x-amz-signature|x-amz-security-token|x-amz-credential|q-signature|x-cos-security-token|signature|sig)\s*=\s*)[^\s&;,"']+`)
+)
+
+// SanitizeURL strips query strings, fragments, and userinfo from a URL.
+func SanitizeURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err == nil && (u.Scheme != "" || u.Host != "") {
+		clean := url.URL{
+			Scheme: u.Scheme,
+			Host:   u.Host,
+			Path:   u.Path,
+		}
+		return clean.String()
+	}
+	s := trimmed
+	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
+		s = s[:idx]
+	}
+	if schemeIdx := strings.Index(s, "://"); schemeIdx >= 0 {
+		rest := s[schemeIdx+3:]
+		slashIdx := strings.IndexByte(rest, '/')
+		authority := rest
+		pathPart := ""
+		if slashIdx >= 0 {
+			authority = rest[:slashIdx]
+			pathPart = rest[slashIdx:]
+		}
+		if atIdx := strings.LastIndexByte(authority, '@'); atIdx >= 0 {
+			s = s[:schemeIdx+3] + authority[atIdx+1:] + pathPart
+		}
+	}
+	return s
+}
+
+// SanitizeText redacts signed URL queries, embedded userinfo, bearer tokens, API keys, and common secret parameters.
+func SanitizeText(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = urlTokenPattern.ReplaceAllStringFunc(s, func(raw string) string {
+		trimmed := strings.TrimRight(raw, ".,;:")
+		suffix := raw[len(trimmed):]
+		return SanitizeURL(trimmed) + suffix
+	})
+	s = bearerTokenPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	s = apiKeySecretPattern.ReplaceAllString(s, "pk_***")
+	s = querySecretKVPattern.ReplaceAllString(s, "${1}[REDACTED]")
+	return s
+}
+
+// SanitizeError formats err for safe user/agent diagnostics without leaking tokens or signed URL queries.
+func SanitizeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return SanitizeText(redactURLErrors(err).Error())
+}
+
+func redactURLErrors(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		sanitized := *urlErr
+		sanitized.URL = SanitizeURL(urlErr.URL)
+		sanitized.Err = redactURLErrors(urlErr.Err)
+		return &sanitized
+	}
+	return err
+}
 
 // Semantic exit codes defined by the PinePix Agent-First CLI protocol (Issue #460).
 const (

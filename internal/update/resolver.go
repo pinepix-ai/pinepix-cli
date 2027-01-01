@@ -33,7 +33,7 @@ func (u *Upgrader) ResolvePlan(ctx context.Context, opts UpgradeOptions) (*Upgra
 
 	rawBaseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
 	if rawBaseURL != "" {
-		if err := validateDownloadURL(rawBaseURL, "--base-url"); err != nil {
+		if err := validateDownloadURL(rawBaseURL, "--manifest-base-url"); err != nil {
 			return nil, err
 		}
 	}
@@ -143,7 +143,7 @@ func (u *Upgrader) resolveLatest(ctx context.Context, source, cdnBase, repo, bas
 	}
 	latestURL := cdnBase + "/latest.txt"
 	if baseURL != "" && cdnBase == DefaultCDNBaseURL {
-		// Allow tests or mirrors that only override --base-url to host latest.txt beside archives.
+		// Allow tests or mirrors that only override --manifest-base-url to host latest.txt beside archives.
 		latestURL = strings.TrimRight(baseURL, "/") + "/latest.txt"
 	}
 	if err := validateDownloadURL(latestURL, "latest release URL"); err != nil {

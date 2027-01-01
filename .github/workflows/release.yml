@@ -33,6 +33,11 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+
       - name: Run lint, tests, and publish script tests before release
         run: |
           make lint

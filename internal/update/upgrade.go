@@ -100,11 +100,13 @@ func (u *Upgrader) note(format string, args ...any) {
 	}
 }
 
+var defaultUpgradeHTTPClient = &http.Client{Timeout: 5 * time.Minute}
+
 func (u *Upgrader) httpClient() *http.Client {
 	if u.Client != nil {
 		return u.Client
 	}
-	return http.DefaultClient
+	return defaultUpgradeHTTPClient
 }
 
 // Execute downloads, verifies, installs the target release, and refreshes skills when enabled.
@@ -218,8 +220,6 @@ func (u *Upgrader) Execute(ctx context.Context, plan *UpgradePlan) (*UpgradeResu
 
 func randomHex(nBytes int) string {
 	b := make([]byte, nBytes)
-	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%x", time.Now().UnixNano())
-	}
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error since Go 1.24.
 	return hex.EncodeToString(b)
 }

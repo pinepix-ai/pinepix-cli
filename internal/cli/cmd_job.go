@@ -51,6 +51,9 @@ func (a *App) newJobListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := validateLimit(limit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
@@ -59,9 +62,7 @@ func (a *App) newJobListCmd() *cobra.Command {
 			if normStatus != "" {
 				q.Set("status", normStatus)
 			}
-			if limit > 0 {
-				q.Set("limit", strconv.Itoa(limit))
-			}
+			q.Set("limit", strconv.Itoa(limit))
 			if cursor != "" {
 				q.Set("cursor", cursor)
 			}
@@ -482,15 +483,31 @@ func (a *App) newJobDownloadCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			jobID := strings.TrimSpace(args[0])
 			targetAssetID := strings.TrimSpace(assetID)
+			trimmedOut := strings.TrimSpace(outPath)
+			trimmedOutDir := strings.TrimSpace(outDir)
+
+			if all && targetAssetID != "" {
+				return exitcode.InvalidArg("--all and --asset-id cannot be used together")
+			}
+			if trimmedOut != "" && trimmedOutDir != "" {
+				return exitcode.InvalidArg("--out and --out-dir cannot be used together")
+			}
 			if all {
-				if strings.TrimSpace(outDir) == "" {
-					outDir = strings.TrimSpace(outPath)
+				if trimmedOutDir == "" {
+					trimmedOutDir = trimmedOut
 				}
-				if outDir == "" {
+				if trimmedOutDir == "" {
 					return exitcode.InvalidArg("--out-dir (or --out <dir>) is required when using --all")
 				}
-			} else if strings.TrimSpace(outPath) == "" {
-				return exitcode.InvalidArg("--out <file-path> is required (or use --all --out-dir <dir>)")
+				outDir = trimmedOutDir
+			} else {
+				if trimmedOutDir != "" {
+					return exitcode.InvalidArg("--out-dir requires --all (or use --out <file-path> for a single output)")
+				}
+				if trimmedOut == "" {
+					return exitcode.InvalidArg("--out <file-path> is required (or use --all --out-dir <dir>)")
+				}
+				outPath = trimmedOut
 			}
 
 			client, profile, err := a.newAPIClient()
@@ -521,6 +538,9 @@ func (a *App) newJobDownloadCmd() *cobra.Command {
 				}
 				if job.JobID == "" {
 					job.JobID = jobID
+				}
+				if err := jobFailure(&job, map[string]any{"job": &job}, reqID); err != nil {
+					return err
 				}
 				downloads, dlReqID, err := downloadAllJobOutputs(cmd.Context(), client, &job, outDir)
 				if err != nil {
@@ -561,6 +581,9 @@ func (a *App) newJobDownloadCmd() *cobra.Command {
 				if job.JobID == "" {
 					job.JobID = jobID
 				}
+				if err := jobFailure(&job, map[string]any{"job": &job}, reqID); err != nil {
+					return err
+				}
 				jobPtr = &job
 			}
 
@@ -599,11 +622,42 @@ func normalizeJobListStatus(raw string) (string, error) {
 }
 
 func resolveDownloadFileName(jobID, assetID string, index int, serverFileName, contentType string) string {
-	if clean := filepath.Base(strings.TrimSpace(serverFileName)); clean != "" && clean != "." && clean != ".." && clean != "/" {
+	if clean := sanitizeDownloadFileName(serverFileName); clean != "" {
 		return fmt.Sprintf("%02d-%s", index, clean)
 	}
 	ext := extFromContentType(contentType)
-	return fmt.Sprintf("%s-%02d-%s%s", jobID, index, assetID, ext)
+	return fmt.Sprintf("%s-%02d-%s%s", sanitizeDownloadToken(jobID, "job"), index, sanitizeDownloadToken(assetID, "asset"), ext)
+}
+
+func sanitizeDownloadFileName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	// Normalize Windows separators before extracting basename so `..\..\evil` cannot slip through on Unix.
+	normalized := strings.ReplaceAll(trimmed, `\`, "/")
+	base := normalized
+	if idx := strings.LastIndexByte(base, '/'); idx >= 0 {
+		base = base[idx+1:]
+	}
+	base = strings.TrimSpace(base)
+	if base == "" || base == "." || base == ".." || strings.Contains(base, "..") || strings.ContainsAny(base, `/\:`) {
+		return ""
+	}
+	for _, r := range base {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	return filepath.Base(base)
+}
+
+func sanitizeDownloadToken(raw, fallback string) string {
+	clean := sanitizeDownloadFileName(raw)
+	if clean == "" {
+		return fallback
+	}
+	return clean
 }
 
 func extFromContentType(contentType string) string {

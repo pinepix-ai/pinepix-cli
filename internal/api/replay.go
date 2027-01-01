@@ -82,14 +82,16 @@ func withRetryGuidance(err error, method, path, key string, meta *ResponseMeta) 
 	err = exitcode.AddDetails(err, details)
 	var ce *exitcode.CodedError
 	if errors.As(err, &ce) {
-		ce.Message += hint
+		updated := *ce
+		updated.Message += hint
+		return &updated
 	}
 	return err
 }
 
 func outcomeUnknown(err error, meta *ResponseMeta) bool {
 	if meta != nil {
-		return meta.StatusCode >= http.StatusInternalServerError || meta.StatusCode < http.StatusMultipleChoices
+		return meta.StatusCode == http.StatusRequestTimeout || meta.StatusCode >= http.StatusInternalServerError || meta.StatusCode < http.StatusMultipleChoices
 	}
 	switch exitcode.AsCoded(err).ErrCode {
 	case "NETWORK_ERROR", "REQUEST_TIMEOUT", "RESPONSE_READ_ERROR":

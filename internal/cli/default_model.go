@@ -12,13 +12,16 @@ import (
 
 // applyDefaultModel fills payload["model"] from the server briefing, because the generation endpoints reject
 // requests without a model. An explicit model (flag or --extra) is left untouched and needs no extra request.
-func (a *App) applyDefaultModel(ctx context.Context, payload map[string]any, modality string) error {
+func (a *App) applyDefaultModel(ctx context.Context, client *api.Client, payload map[string]any, modality string) error {
 	if hasModel(payload) {
 		return nil
 	}
-	client, _, err := a.newAPIClient()
-	if err != nil {
-		return err
+	if client == nil {
+		var err error
+		client, _, err = a.newAPIClient()
+		if err != nil {
+			return err
+		}
 	}
 	var briefing api.BriefingResponse
 	if _, err := client.DoJSON(ctx, http.MethodGet, "/v1/open/briefing", nil, &briefing, &api.RequestOptions{
@@ -36,13 +39,16 @@ func (a *App) applyDefaultModel(ctx context.Context, payload map[string]any, mod
 
 // applyDefaultEditModel picks the first image model able to run this edit: the briefing default may lack mask
 // support or accept fewer reference images than requested.
-func (a *App) applyDefaultEditModel(ctx context.Context, payload map[string]any) error {
+func (a *App) applyDefaultEditModel(ctx context.Context, client *api.Client, payload map[string]any) error {
 	if hasModel(payload) {
 		return nil
 	}
-	client, _, err := a.newAPIClient()
-	if err != nil {
-		return err
+	if client == nil {
+		var err error
+		client, _, err = a.newAPIClient()
+		if err != nil {
+			return err
+		}
 	}
 	var caps api.CapabilitiesResponse
 	if _, err := client.DoJSON(ctx, http.MethodGet, "/v1/open/capabilities", nil, &caps, &api.RequestOptions{
@@ -60,10 +66,9 @@ func (a *App) applyDefaultEditModel(ctx context.Context, payload map[string]any)
 		images += len(refs)
 	}
 	for _, m := range caps.Models {
-		// Mask edits only send the source image, so the reference limit does not apply to them.
 		supported := m.Limits.MaxReferenceImages >= images
 		if needsMask {
-			supported = m.Limits.MaskEdit
+			supported = supported && m.Limits.MaskEdit
 		}
 		if m.Code == "" || !supported {
 			continue

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -33,9 +32,9 @@ func (o *speechOptions) payload(cmd *cobra.Command) (map[string]any, error) {
 	}
 	text := o.text
 	if o.textFile != "" {
-		b, err := os.ReadFile(o.textFile)
+		b, err := readBoundedFile(o.textFile, defaultMaxLocalInputFileBytes, "TEXT_READ_ERROR", "--text-file")
 		if err != nil {
-			return nil, exitcode.Wrap(exitcode.InvalidArgs, "TEXT_READ_ERROR", "failed reading --text-file", err)
+			return nil, err
 		}
 		text = string(b)
 	}

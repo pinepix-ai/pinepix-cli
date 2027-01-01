@@ -155,8 +155,8 @@ func TestStageSourceLegacyTicketAndPresignedHostHeader(t *testing.T) {
 	var sawAuth string
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v1/open/assets/stage":
+		switch r.URL.Path {
+		case "/v1/open/assets/stage":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": "OK",
 				"data": map[string]any{
@@ -172,7 +172,7 @@ func TestStageSourceLegacyTicketAndPresignedHostHeader(t *testing.T) {
 					},
 				},
 			})
-		case r.URL.Path == "/storage/legacy":
+		case "/storage/legacy":
 			sawHost = r.Host
 			sawAuth = r.Header.Get("Authorization")
 			body, _ := io.ReadAll(r.Body)

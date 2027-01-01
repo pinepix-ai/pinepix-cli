@@ -28,9 +28,11 @@ import (
 
 // The snapshot holds only the endpoints and fields this CLI uses, because the full server contract is not public.
 // To refresh it: PINEPIX_OPENAPI=/path/to/openapi-browser.json go test ./internal/cli -run TestAPIContract
+// To verify read-only without rewriting: PINEPIX_OPENAPI_CHECK=/path/to/openapi-browser.json go test ./internal/cli -run TestAPIContract
 const (
 	contractSnapshot   = "testdata/api-contract.json"
 	contractRefreshEnv = "PINEPIX_OPENAPI"
+	contractCheckEnv   = "PINEPIX_OPENAPI_CHECK"
 )
 
 type contractOperation struct {
@@ -65,12 +67,29 @@ var responseFields = map[string][]string{
 	"GET /v1/canvas-projects/{id}":   {"version", "doc"},
 }
 
-// Cases the documented examples do not reach.
+// Cases the documented examples do not reach (missing endpoints + optional flags).
 var contractCommands = [][]string{
+	// Auth & identity endpoints (5 endpoints: device code/token/refresh/logout + /v1/me)
+	{"auth", "login", "--no-browser", "--device-label", "dev", "--host", "claude-code", "--scopes", "account:read,media:read"},
+	{"auth", "wait", "--device-code", "dc-1"},
+	{"auth", "account"},
+	{"auth", "status", "--verify"},
+	{"auth", "logout"},
+
+	// Drama workspace push (3 PUT endpoints: bible, episode script, episode storyboard)
+	{"drama", "push", "1", "--dir", "drama-ws"},
+
+	// Remaining translation download endpoints (3 GET endpoints)
+	{"translate", "download", "1", "--type", "audio", "--out", "trans-audio.mp3"},
+	{"translate", "download", "1", "--multi", "--type", "subtitle", "--out", "multi-sub.srt"},
+	{"translate", "download", "1", "--multi", "--type", "audio", "--out", "multi-audio.mp3"},
+
+	// Remake step endpoints (including GET /v1/remakes/source-people via RUNNING -> SUCCEEDED flow)
 	{"remake", "step", "create", "--link", "x", "--title", "t", "--country", "US", "--language", "en", "--video-model", "v",
 		"--resolution", "720p", "--aspect-ratio", "9:16", "--image-model", "i", "--channel", "normal", "--voice-id", "a",
 		"--burn-subtitle", "--no-dialogue", "--character", "1=P1", "--environment", "2"},
 	{"remake", "step", "people", "--source-asset", "1", "--language", "en", "--refresh"},
+	{"remake", "step", "people", "--source-asset", "2", "--language", "en"},
 	{"remake", "step", "settings", "7", "--video-model", "v", "--clear-image-model"},
 	{"remake", "step", "quote", "7", "--segment", "1", "--channel", "normal"},
 	{"remake", "step", "erase", "7", "--method", "auto_area", "--model", "area", "--area", `{"x":0,"y":0,"width":1,"height":1}`},
@@ -80,6 +99,28 @@ var contractCommands = [][]string{
 	{"remake", "step", "storyboard", "7", "--segment", "1,2", "--credit-ceiling", "9"},
 	{"remake", "step", "video", "7", "--segment", "1", "--model", "m", "--prompt", "p", "--duration", "5",
 		"--resolution", "720p", "--channel", "normal", "--revision", "r"},
+
+	// Optional query and body flag coverage
+	{"media", "list", "--kind", "IMAGE", "--origin", "UPLOAD", "--source-biz-type", "DRAMA", "--source-job-type", "AUDIO_TTS",
+		"--background", "--favorite", "--keyword", "k", "--sort", "LATEST", "--cursor", "c", "--limit", "10"},
+	{"job", "list", "--status", "RUNNING", "--cursor", "c", "--limit", "10"},
+	{"credits", "ledger", "--scope", "team", "--direction", "DEBIT", "--cursor", "c", "--limit", "10"},
+	{"character", "list", "--status", "READY", "--cursor", "c", "--limit", "10"},
+	{"character", "voices", "--lang", "en", "--gender", "female", "--tag", "warm"},
+	{"product", "list", "--keyword", "k", "--cursor", "c", "--limit", "10"},
+	{"drama", "list", "--cursor", "c", "--limit", "10"},
+	{"pdp", "list", "--cursor", "c", "--limit", "10"},
+	{"canvas", "list", "--cursor", "c", "--limit", "10"},
+	{"remake", "list", "--cursor", "c", "--sort", "CREATED_DESC", "--limit", "10"},
+	{"remake", "step", "list", "--cursor", "c", "--limit", "10"},
+	{"space", "assets", "--folder-id", "1", "--cursor", "c", "--limit", "10"},
+	{"translate", "languages", "--provider", "TENCENT_MPS"},
+	{"translate", "quote", "--video", "1", "--provider", "TENCENT_MPS", "--subtitle-source", "OCR", "--erase-subtitles", "--burn-subtitle", "--lip-sync"},
+	{"translate", "run", "--video", "1", "--source-lang", "zh", "--target-lang", "en", "--provider", "TENCENT_MPS",
+		"--subtitle-source", "OCR", "--erase-subtitles", "--burn-subtitle", "--lip-sync", "--speakers", "2", "--no-wait"},
+	{"translate", "multi", "create", "--video", "1", "--source-lang", "zh", "--target-lang", "en", "--speakers", "2",
+		"--lip-sync", "--burn-subtitle", "--erase-subtitles", "--preserve-bg"},
+	{"translate", "multi", "resume", "1", "--expected-credits", "10"},
 }
 
 var contractPlaceholder = regexp.MustCompile(`<[^>]+>`)
@@ -104,7 +145,10 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 	for name, content := range map[string]string{
 		"product.png": "\x89PNG\r\n\x1a\n", "ref.mp4": "video", "script.srt": "1\n00:00:00,000 --> 00:00:01,000\nhi\n",
 		"script.txt": "hi", "canvas.json": `{"nodes":[],"edges":[]}`, "story/ep1.md": "# 1\n",
-		"storyboard-draft.json": `{"groups":[{"client_id":"ep1","title":"Ep1","nodes":[{"client_id":"s1","type":"video","title":"Shot 1","prompt":"Push in on @Image 1","aspect_ratio":"16:9","duration_seconds":5,"references":["1001"]}]}]}`,
+		"storyboard-draft.json":          `{"groups":[{"client_id":"ep1","title":"Ep1","nodes":[{"client_id":"s1","type":"video","title":"Shot 1","prompt":"Push in on @Image 1","aspect_ratio":"16:9","duration_seconds":5,"references":["1001"]}]}]}`,
+		"drama-ws/cast/bible.json":       `{"projectId":"1","version":1,"bible":{}}`,
+		"drama-ws/story/episode-01.json": `{"projectId":"1","episodeNumber":1,"version":1,"script":{}}`,
+		"drama-ws/shots/episode-01.json": `{"projectId":"1","episodeNumber":1,"version":1,"storyboard":{}}`,
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 			t.Fatal(err)
@@ -138,12 +182,31 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 		sent = append(sent, req)
 		item := map[string]any{
 			"id": "1", "taskId": "1", "jobId": "1", "assetId": "1", "status": "SUCCEEDED", "version": 1,
-			"doc":       map[string]any{"nodes": []any{}, "edges": []any{}},
-			"result":    map[string]any{"assetId": "1"},
-			"uploadUrl": srv.URL + "/upload", "downloadUrl": srv.URL + "/file", "url": srv.URL + "/file", "storageKey": "k", "method": "PUT",
-			"defaultModels": map[string]string{"image": "m", "video": "m"},
-			"models":        []any{map[string]any{"code": "m", "limits": map[string]any{"maskEdit": true, "maxReferenceImages": 9}}},
-			"segments":      []any{map[string]any{"id": "1", "segmentId": "1", "imageStatus": "GENERATING", "storyboardCredits": 1}},
+			"doc":                     map[string]any{"nodes": []any{}, "edges": []any{}},
+			"result":                  map[string]any{"assetId": "1"},
+			"uploadUrl":               srv.URL + "/upload",
+			"downloadUrl":             srv.URL + "/file",
+			"url":                     srv.URL + "/file",
+			"storageKey":              "k",
+			"method":                  "PUT",
+			"defaultModels":           map[string]string{"image": "m", "video": "m"},
+			"models":                  []any{map[string]any{"code": "m", "limits": map[string]any{"maskEdit": true, "maxReferenceImages": 9}}},
+			"segments":                []any{map[string]any{"id": "1", "segmentId": "1", "imageStatus": "GENERATING", "storyboardCredits": 1}, map[string]any{"id": "2", "segmentId": "2", "imageStatus": "GENERATING", "storyboardCredits": 1}},
+			"deviceCode":              "dc-1",
+			"userCode":                "ABCD-1234",
+			"verificationUri":         "https://example.invalid/device",
+			"verificationUriComplete": "https://example.invalid/device?user_code=ABCD-1234",
+			"expiresIn":               3600,
+			"interval":                1,
+			"accessToken":             "new-access-token",
+			"refreshToken":            "new-refresh-token",
+			"tokenType":               "Bearer",
+			"scopes":                  []string{"account:read"},
+		}
+		if r.URL.Path == "/v1/remakes/source-people" && r.Method == http.MethodPost {
+			if bodyMap, ok := req.body.(map[string]any); ok && fmt.Sprint(bodyMap["sourceAssetId"]) == "2" {
+				item["status"] = "RUNNING"
+			}
 		}
 		var data any = item
 		if strings.HasSuffix(r.URL.Path, "/episodes") && r.Method == http.MethodGet {
@@ -169,8 +232,13 @@ func recordCommandRequests(t *testing.T) []sentRequest {
 		mu.Lock()
 		command = strings.Join(args, " ")
 		mu.Unlock()
+		expiresAt := clk.Now().Add(24 * time.Hour)
+		if len(args) >= 2 && args[0] == "auth" && args[1] == "account" {
+			// Force proactive refresh so POST /v1/auth/device/refresh is exercised alongside GET /v1/me.
+			expiresAt = clk.Now().Add(-1 * time.Minute)
+		}
 		_ = creds.Set(config.DefaultProfileName, &auth.Credentials{
-			AuthType: auth.AuthTypeOAuth, AccessToken: "t", ExpiresAt: clk.Now().Add(24 * time.Hour),
+			AuthType: auth.AuthTypeOAuth, AccessToken: "t", RefreshToken: "r-1", ExpiresAt: expiresAt,
 		})
 		out.Reset()
 		if code := app.Execute(context.Background(), args); code != exitcode.OK {
@@ -207,6 +275,10 @@ func TestAPIContract(t *testing.T) {
 		}
 		if err := json.Unmarshal(data, &operations); err != nil {
 			t.Fatal(err)
+		}
+		if checkOpenAPI := os.Getenv(contractCheckEnv); checkOpenAPI != "" {
+			live := extractContract(t, checkOpenAPI, sent)
+			diffContractOperations(t, operations, live)
 		}
 	}
 
@@ -468,4 +540,37 @@ func extractContract(t *testing.T, path string, sent []sentRequest) map[string]c
 		out[key] = op
 	}
 	return out
+}
+
+func diffContractOperations(t *testing.T, snapshot, live map[string]contractOperation) {
+	t.Helper()
+	keys := make(map[string]struct{}, len(snapshot)+len(live))
+	for k := range snapshot {
+		keys[k] = struct{}{}
+	}
+	for k := range live {
+		keys[k] = struct{}{}
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	for _, k := range sorted {
+		sOp, inSnap := snapshot[k]
+		lOp, inLive := live[k]
+		if !inSnap {
+			t.Errorf("contract snapshot is missing operation %q (refresh with %s)", k, contractRefreshEnv)
+			continue
+		}
+		if !inLive {
+			t.Errorf("contract snapshot has stale operation %q not exercised against OpenAPI (refresh with %s)", k, contractRefreshEnv)
+			continue
+		}
+		if !reflect.DeepEqual(sOp, lOp) {
+			sJSON, _ := json.Marshal(sOp)
+			lJSON, _ := json.Marshal(lOp)
+			t.Errorf("contract snapshot drift for %q:\nsnapshot: %s\nopenapi:  %s", k, sJSON, lJSON)
+		}
+	}
 }

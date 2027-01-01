@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -669,11 +670,26 @@ func TestAllLeafCommandsHaveSchema(t *testing.T) {
 	app, _, _, _, _ := newTestApp(t, "http://127.0.0.1:1")
 	root := app.NewRootCmd()
 	seenCommands := make(map[string]struct{})
+	globalFlags := make(map[string]struct{})
+	root.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+		globalFlags[f.Name] = struct{}{}
+	})
 
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
 		if cmd.Hidden || cmd.Name() == "help" || cmd.Name() == "completion" {
 			return
+		}
+		if cmd != root {
+			cmdPath := strings.TrimPrefix(cmd.CommandPath(), "pinepix ")
+			cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+				if f.Name == "help" {
+					return
+				}
+				if _, shadowed := globalFlags[f.Name]; shadowed {
+					t.Errorf("command %q local flag --%s shadows root persistent flag", cmdPath, f.Name)
+				}
+			})
 		}
 		if len(cmd.Commands()) == 0 && cmd.RunE != nil {
 			path := strings.TrimPrefix(cmd.CommandPath(), "pinepix ")
@@ -683,18 +699,58 @@ func TestAllLeafCommandsHaveSchema(t *testing.T) {
 				t.Errorf("leaf command %q is missing from internal/schema/registry.go", path)
 				return
 			}
-			paramSet := make(map[string]struct{}, len(s.Params))
+			paramByName := make(map[string]schema.ParamSchema, len(s.Params))
 			for _, p := range s.Params {
-				paramSet[p.Name] = struct{}{}
+				if _, dup := paramByName[p.Name]; dup {
+					t.Errorf("leaf command %q has duplicate schema param %q", path, p.Name)
+				}
+				paramByName[p.Name] = p
 			}
+
+			localFlags := make(map[string]*pflag.Flag)
 			cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
-				if f.Name == "help" {
+				if f.Name == "help" || f.Hidden {
 					return
 				}
-				if _, exists := paramSet[f.Name]; !exists {
+				localFlags[f.Name] = f
+				p, exists := paramByName[f.Name]
+				if !exists {
 					t.Errorf("leaf command %q flag --%s is missing from schema Params", path, f.Name)
+					return
+				}
+				if p.Default != nil && !schemaDefaultMatchesFlag(p.Default, f) {
+					t.Errorf("leaf command %q flag --%s default mismatch: schema=%v (%T) cobra=%q (type=%s)",
+						path, f.Name, p.Default, p.Default, f.DefValue, f.Value.Type())
 				}
 			})
+
+			posArgs := parseUsePositionalArgs(cmd.Use)
+			posSet := make(map[string]struct{}, len(posArgs))
+			for _, arg := range posArgs {
+				posSet[arg.name] = struct{}{}
+				if arg.required {
+					if _, ok := paramByName[arg.name]; !ok && !matchesVariadicPositionalParam(path, arg.name, paramByName) {
+						t.Errorf("leaf command %q required positional arg <%s> is missing from schema Params", path, arg.name)
+					}
+				}
+			}
+
+			for _, p := range s.Params {
+				if _, isFlag := localFlags[p.Name]; isFlag {
+					continue
+				}
+				if _, isPos := posSet[p.Name]; isPos {
+					continue
+				}
+				if isVariadicPositionalAlias(path, p.Name, posArgs) {
+					continue
+				}
+				if _, isGlobal := globalFlags[p.Name]; isGlobal {
+					t.Errorf("leaf command %q schema Param %q is a root global flag and must not be duplicated in command Params", path, p.Name)
+					continue
+				}
+				t.Errorf("leaf command %q schema Param %q does not match any Cobra local flag or positional arg (Use=%q)", path, p.Name, cmd.Use)
+			}
 			return
 		}
 		for _, sub := range cmd.Commands() {
@@ -936,7 +992,7 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 	if err := fs.Delete("ci"); err != nil {
 		t.Fatalf("FileStore.Delete: %v", err)
 	}
-	if _, err := fs.Get("ci"); err != auth.ErrNotFound {
+	if _, err := fs.Get("ci"); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 }

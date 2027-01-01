@@ -123,6 +123,16 @@ func WaitForDeviceAuth(
 
 		var pollErr *DevicePollError
 		if !errors.As(err, &pollErr) {
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil || exitcode.CodeOf(err) == exitcode.Timeout {
+				return nil, exitcode.TimeoutError(
+					"DEVICE_AUTH_WAIT_TIMEOUT",
+					"authorization wait interrupted before completion; continue waiting with the same device code",
+					map[string]any{
+						"deviceCode": deviceCode,
+						"nextAction": "pinepix auth wait --device-code " + deviceCode,
+					},
+				)
+			}
 			return nil, err
 		}
 

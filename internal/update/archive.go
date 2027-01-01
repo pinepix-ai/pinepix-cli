@@ -91,7 +91,7 @@ func extractTarGzWithLimit(archivePath, destDir string, totalLimit int64) error 
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
-		case tar.TypeReg, tar.TypeRegA:
+		case tar.TypeReg:
 			fileLimit := int64(maxSkillFileSize)
 			if isRootBinary(destDir, target) {
 				fileLimit = maxArchiveBytes

@@ -30,6 +30,9 @@ func (a *App) newProductCmd() *cobra.Command {
 		Short: "List products in your library (GET /v1/products)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(listLimit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
@@ -41,9 +44,7 @@ func (a *App) newProductCmd() *cobra.Command {
 			if strings.TrimSpace(listCursor) != "" {
 				q.Set("cursor", strings.TrimSpace(listCursor))
 			}
-			if listLimit > 0 {
-				q.Set("limit", strconv.Itoa(listLimit))
-			}
+			q.Set("limit", strconv.Itoa(listLimit))
 			var resp any
 			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/products", nil, &resp, &api.RequestOptions{Query: q})
 			if err != nil {
@@ -245,6 +246,9 @@ func (a *App) newCharacterCmd() *cobra.Command {
 		Short: "List characters in your library (GET /v1/characters)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLimit(listLimit, 1, 0); err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
@@ -256,9 +260,7 @@ func (a *App) newCharacterCmd() *cobra.Command {
 			if strings.TrimSpace(listCursor) != "" {
 				q.Set("cursor", strings.TrimSpace(listCursor))
 			}
-			if listLimit > 0 {
-				q.Set("limit", strconv.Itoa(listLimit))
-			}
+			q.Set("limit", strconv.Itoa(listLimit))
 			var resp any
 			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/characters", nil, &resp, &api.RequestOptions{Query: q})
 			if err != nil {

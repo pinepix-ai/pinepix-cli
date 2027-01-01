@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -48,10 +49,22 @@ func FailedTokenFromContext(ctx context.Context) string {
 	return tok
 }
 
+const (
+	maxResponseBodyBytes = 16 << 20
+	// DefaultMaxRemoteFetchBytes caps remote URL downloads during `media stage <url>`.
+	DefaultMaxRemoteFetchBytes int64 = 512 << 20
+)
+
+var (
+	fallbackHTTPClient   = &http.Client{Timeout: 30 * time.Second}
+	fallbackUploadClient = &http.Client{Timeout: 10 * time.Minute}
+)
+
 type Client struct {
 	BaseURL             string
 	HTTPClient          *http.Client
 	UploadClient        *http.Client
+	MaxRemoteFetchBytes int64
 	UserAgent           string
 	HostPlatform        string
 	TaskKey             string
@@ -192,12 +205,22 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, o
 		return meta, mapHTTPError(resp.StatusCode, bodyBytes, serverReqID)
 	}
 
-	if out != nil && len(bytes.TrimSpace(bodyBytes)) > 0 {
-		if err := decodeSuccessPayload(bodyBytes, out); err != nil {
-			return meta, exitcode.Wrap(exitcode.GeneralError, "RESPONSE_DECODE_ERROR", "failed to decode server response", err)
+	if len(bytes.TrimSpace(bodyBytes)) > 0 {
+		if envErr := checkSuccessEnvelopeError(bodyBytes, serverReqID); envErr != nil {
+			return meta, envErr
+		}
+		if out != nil {
+			if err := decodeSuccessPayload(bodyBytes, out); err != nil {
+				return meta, exitcode.Wrap(exitcode.GeneralError, "RESPONSE_DECODE_ERROR", "failed to decode server response", err)
+			}
 		}
 	}
 	return meta, nil
+}
+
+type rawHTTPResponse struct {
+	StatusCode int
+	Header     http.Header
 }
 
 func (c *Client) sendOnce(
@@ -206,7 +229,7 @@ func (c *Client) sendOnce(
 	payload []byte,
 	bearerToken, reqID string,
 	opts *RequestOptions,
-) (*http.Response, []byte, error) {
+) (*rawHTTPResponse, []byte, error) {
 	fullURL, err := c.buildURL(path, opts.Query)
 	if err != nil {
 		return nil, nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "invalid API endpoint URL", sanitizeNetError(err))
@@ -254,26 +277,62 @@ func (c *Client) sendOnce(
 		req.Header.Set(HeaderTaskBudget, strconv.FormatInt(*c.TaskBudget, 10))
 	}
 
-	httpClient := c.HTTPClient
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
+	httpClient := c.effectiveHTTPClient()
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		safeErr := sanitizeNetError(err)
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil, nil, exitcode.TimeoutError("REQUEST_TIMEOUT", fmt.Sprintf("request timed out: %v", safeErr), nil)
-		}
-		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "NETWORK_ERROR", fmt.Sprintf("request failed: %v", safeErr), safeErr)
+		return nil, nil, mapTransportError(ctx, err, "NETWORK_ERROR", "request failed")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
-	// Cap error/JSON response body read at 16 MiB to guard memory.
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	// Cap JSON/error response body read at 16 MiB and fail explicitly on overflow.
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
-		return nil, nil, exitcode.Wrap(exitcode.GeneralError, "RESPONSE_READ_ERROR", "failed to read response body", err)
+		return nil, nil, mapTransportError(ctx, err, "RESPONSE_READ_ERROR", "failed to read response body")
 	}
-	return resp, bodyBytes, nil
+	if len(bodyBytes) > maxResponseBodyBytes {
+		return nil, nil, exitcode.New(exitcode.GeneralError, "RESPONSE_TOO_LARGE",
+			fmt.Sprintf("server response body exceeded %d MiB limit", maxResponseBodyBytes>>20))
+	}
+	return &rawHTTPResponse{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header.Clone(),
+	}, bodyBytes, nil
+}
+
+func (c *Client) effectiveHTTPClient() *http.Client {
+	if c.HTTPClient != nil {
+		return c.HTTPClient
+	}
+	return fallbackHTTPClient
+}
+
+func (c *Client) effectiveUploadClient() *http.Client {
+	if c.UploadClient != nil {
+		return c.UploadClient
+	}
+	if c.HTTPClient != nil {
+		return c.HTTPClient
+	}
+	return fallbackUploadClient
+}
+
+func isTransportTimeoutOrCancel(ctx context.Context, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func mapTransportError(ctx context.Context, err error, errCode, action string) error {
+	safeErr := sanitizeNetError(err)
+	if isTransportTimeoutOrCancel(ctx, err) {
+		return exitcode.TimeoutError("REQUEST_TIMEOUT", fmt.Sprintf("request timed out: %v", safeErr), nil)
+	}
+	return exitcode.Wrap(exitcode.GeneralError, errCode, fmt.Sprintf("%s: %v", action, safeErr), safeErr)
 }
 
 func (c *Client) buildURL(path string, query url.Values) (string, error) {
@@ -351,13 +410,60 @@ func extractBodyTraceID(body []byte) string {
 	return strings.TrimSpace(probe.TraceID)
 }
 
+func checkSuccessEnvelopeError(body []byte, requestID string) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &probe); err != nil {
+		return nil
+	}
+	_, hasData := probe["data"]
+	_, hasMessage := probe["message"]
+	_, hasTrace := probe["traceId"]
+	_, hasReqID := probe["requestId"]
+	isEnvelope := hasData || hasMessage || hasTrace || hasReqID
+
+	if rawOK, hasOK := probe["ok"]; hasOK {
+		var okVal bool
+		if err := json.Unmarshal(rawOK, &okVal); err == nil && !okVal {
+			return mapHTTPError(http.StatusOK, trimmed, requestID)
+		}
+	}
+	if rawCode, hasCode := probe["code"]; hasCode && isEnvelope {
+		var codeStr string
+		if err := json.Unmarshal(rawCode, &codeStr); err == nil {
+			codeStr = strings.TrimSpace(codeStr)
+			if codeStr != "" && !strings.EqualFold(codeStr, "OK") {
+				return mapHTTPError(http.StatusOK, trimmed, requestID)
+			}
+		}
+	}
+	return nil
+}
+
 func decodeSuccessPayload(body []byte, out any) error {
 	// Support both direct JSON objects and standard {"code":"OK","data":...,"traceId":"..."} wrappers.
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(body, &probe); err == nil {
-		_, hasCode := probe["code"]
-		_, hasOK := probe["ok"]
+		rawCode, hasCode := probe["code"]
+		rawOK, hasOK := probe["ok"]
 		if rawData, hasData := probe["data"]; hasData && (hasCode || hasOK) {
+			if hasCode {
+				var codeStr string
+				if err := json.Unmarshal(rawCode, &codeStr); err == nil {
+					if trimmedCode := strings.TrimSpace(codeStr); trimmedCode != "" && !strings.EqualFold(trimmedCode, "OK") {
+						return mapHTTPError(http.StatusOK, body, "")
+					}
+				}
+			}
+			if hasOK {
+				var okVal bool
+				if err := json.Unmarshal(rawOK, &okVal); err == nil && !okVal {
+					return mapHTTPError(http.StatusOK, body, "")
+				}
+			}
 			trimmed := bytes.TrimSpace(rawData)
 			if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 				return nil
@@ -387,7 +493,11 @@ func mapHTTPError(status int, body []byte, requestID string) error {
 		msg = strings.TrimSpace(parsed.ErrorDesc)
 	}
 	if msg == "" {
-		msg = fmt.Sprintf("server returned HTTP %d", status)
+		if status == http.StatusOK && errCode != "" {
+			msg = fmt.Sprintf("server returned error code %s", errCode)
+		} else {
+			msg = fmt.Sprintf("server returned HTTP %d", status)
+		}
 	}
 
 	details := parsed.Details

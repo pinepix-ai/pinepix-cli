@@ -149,16 +149,17 @@ func (a *App) newAuthStatusCmd() *cobra.Command {
 				"accountLabel":  p.AccountLabel,
 			}
 
-			if !explicitProfile && strings.TrimSpace(a.getenv(auth.EnvAPIKey)) != "" {
+			switch {
+			case !explicitProfile && strings.TrimSpace(a.getenv(auth.EnvAPIKey)) != "":
 				status["authenticated"] = true
 				status["source"] = "env_api_key"
 				status["authType"] = auth.AuthTypeAPIKey
 				status["keyPrefix"] = maskAPIKey(strings.TrimSpace(a.getenv(auth.EnvAPIKey)))
-			} else if !explicitProfile && strings.TrimSpace(a.getenv(auth.EnvAccessToken)) != "" {
+			case !explicitProfile && strings.TrimSpace(a.getenv(auth.EnvAccessToken)) != "":
 				status["authenticated"] = true
 				status["source"] = "env_access_token"
 				status["authType"] = auth.AuthTypeOAuth
-			} else if a.CredStore != nil {
+			case a.CredStore != nil:
 				creds, getErr := a.CredStore.Get(profile)
 				if getErr == nil && creds != nil && creds.BearerToken() != "" {
 					status["authenticated"] = true
@@ -215,6 +216,9 @@ func (a *App) newAuthWaitCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(deviceCode) == "" {
 				return exitcode.InvalidArg("--device-code is required")
+			}
+			if a.CredStore == nil {
+				return exitcode.New(exitcode.GeneralError, "KEYCHAIN_UNAVAILABLE", "credential store is not configured")
 			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
@@ -286,22 +290,22 @@ func (a *App) newAuthSetKeyCmd() *cobra.Command {
 		Args:        cobra.NoArgs,
 		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if a.CredStore == nil {
+				return exitcode.New(exitcode.GeneralError, "KEYCHAIN_UNAVAILABLE", "credential store is not configured")
+			}
 			var rawKey string
 			if fromEnv {
 				rawKey = strings.TrimSpace(a.getenv(auth.EnvAPIKey))
-			} else {
+			} else if a.In != nil {
 				b, err := io.ReadAll(io.LimitReader(a.In, 4096))
 				if err != nil {
 					return exitcode.Wrap(exitcode.GeneralError, "STDIN_READ_ERROR", "failed reading API key from stdin", err)
 				}
 				rawKey = strings.TrimSpace(string(b))
-				if rawKey == "" {
-					rawKey = strings.TrimSpace(a.getenv(auth.EnvAPIKey))
-				}
 			}
 
 			if rawKey == "" {
-				return exitcode.InvalidArg("API key is empty; pipe it via stdin or set PINEPIX_API_KEY with --from-env")
+				return exitcode.InvalidArg("API key is empty; pipe it via stdin or pass --from-env with PINEPIX_API_KEY")
 			}
 			if !strings.HasPrefix(rawKey, auth.KeyPrefixPrefix) {
 				return exitcode.InvalidArg("API key must start with `pk_` (e.g. pk_live_...)")
@@ -372,7 +376,7 @@ func (a *App) newAuthListCmd() *cobra.Command {
 				items = append(items, map[string]any{
 					"name":           p.Name,
 					"active":         p.Name == cfg.ActiveProfile,
-					"baseUrl":        cfg.ResolveBaseURL("", p.Name),
+					"baseUrl":        cfg.ResolveBaseURLWithEnv("", p.Name, a.getenv),
 					"authType":       p.AuthType,
 					"accountLabel":   p.AccountLabel,
 					"hasCredentials": hasCreds,
@@ -444,15 +448,14 @@ func (a *App) newAuthRenameCmd() *cobra.Command {
 				return exitcode.InvalidArg("target profile already exists: " + newName)
 			}
 
+			migratedCreds := false
 			if a.CredStore != nil {
 				creds, err := a.CredStore.Get(oldName)
 				if err == nil {
 					if err := a.CredStore.Set(newName, creds); err != nil {
 						return exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed migrating keychain entry", err)
 					}
-					if err := a.CredStore.Delete(oldName); err != nil {
-						return exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed cleaning old keychain entry", err)
-					}
+					migratedCreds = true
 				} else if !errors.Is(err, auth.ErrNotFound) {
 					return exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed reading old keychain entry", err)
 				}
@@ -466,7 +469,15 @@ func (a *App) newAuthRenameCmd() *cobra.Command {
 			}
 			if a.ConfigStore != nil {
 				if err := a.ConfigStore.Save(cfg); err != nil {
+					if migratedCreds && a.CredStore != nil {
+						_ = a.CredStore.Delete(newName)
+					}
 					return exitcode.Wrap(exitcode.GeneralError, "CONFIG_SAVE_ERROR", "failed saving CLI config", err)
+				}
+			}
+			if migratedCreds && a.CredStore != nil {
+				if err := a.CredStore.Delete(oldName); err != nil {
+					return exitcode.Wrap(exitcode.GeneralError, "KEYCHAIN_ERROR", "failed cleaning old keychain entry", err)
 				}
 			}
 			return a.emitSuccess(cmd.CommandPath(), cfg.ActiveProfile, "", map[string]any{
@@ -488,13 +499,18 @@ func (a *App) newAuthLogoutCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			w, _ := a.writer()
 			remoteRevoked := false
 			if a.CredStore != nil {
 				if creds, getErr := a.CredStore.Get(profile); getErr == nil && creds != nil && creds.AuthType == auth.AuthTypeOAuth && strings.TrimSpace(creds.RefreshToken) != "" {
 					if client, _, cErr := a.newAPIClient(); cErr == nil {
 						if revErr := client.LogoutDevice(cmd.Context(), creds.RefreshToken); revErr == nil {
 							remoteRevoked = true
+						} else if w != nil {
+							w.Note("warning: remote session revocation failed (local credentials will still be removed): %s", exitcode.SanitizeError(revErr))
 						}
+					} else if w != nil {
+						w.Note("warning: skipped remote session revocation (client init failed; local credentials will still be removed): %s", exitcode.SanitizeError(cErr))
 					}
 				}
 				if err := a.CredStore.Delete(profile); err != nil {
