@@ -73,6 +73,21 @@ func TestFileStoreAlignsXDGConfigHomeAndAtomicWrite(t *testing.T) {
 	}
 }
 
+type hookCredStore struct {
+	auth.CredentialStore
+	onSet func(profile string)
+}
+
+func (h *hookCredStore) Set(profile string, creds *auth.Credentials) error {
+	if err := h.CredentialStore.Set(profile, creds); err != nil {
+		return err
+	}
+	if h.onSet != nil {
+		h.onSet(profile)
+	}
+	return nil
+}
+
 func TestAuthReliabilityFixes(t *testing.T) {
 	t.Run("nil CredStore returns error without panic", func(t *testing.T) {
 		app, out, _, _, _ := newTestApp(t, "http://127.0.0.1:1")
@@ -105,51 +120,38 @@ func TestAuthReliabilityFixes(t *testing.T) {
 	t.Run("rename rolls back new credentials and preserves old when config save fails", func(t *testing.T) {
 		app, out, _, creds, _ := newTestApp(t, "http://127.0.0.1:1")
 		_ = creds.Set("default", &auth.Credentials{AuthType: auth.AuthTypeAPIKey, APIKey: "pk_live_keepme123456"})
-		// Point ConfigStore.Path at an existing directory so Save fails on os.Rename.
-		badPath := filepath.Join(t.TempDir(), "not-a-file")
-		if err := os.MkdirAll(badPath, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		cfg := config.Default()
-		_ = app.ConfigStore.Save(cfg)
-		origCfgPath := app.ConfigStore.Path
-		_ = origCfgPath
-		// Load succeeds from a real config first; instead make the target path unwritable via a file-as-parent.
-		blocker := filepath.Join(t.TempDir(), "blocker")
-		if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		app.ConfigStore = &config.Store{Path: filepath.Join(blocker, "config.json")}
-		// Because parent is a regular file, Load fails unless config exists; use dir-as-target trick after Load:
-		// Easier: set Path to existing non-empty dir? Load will fail reading dir. Instead create file then replace?
-		// Test the ordering directly via read-only directory on Unix if non-root, or target dir check.
-		// Here create a valid config in a dir, then make dir read-only? Skip on root/windows; better: put config at dir/cfg.json where Load succeeds, wait — let's test happy path + verify rename order with a temp file.
-		// Instead verify rename succeeds and migrates cleanly, plus check rollback when Save fails using a read-only parent dir.
-		cfgDir := filepath.Join(t.TempDir(), "ro-dir")
-		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		cfgPath := filepath.Join(cfgDir, "config.json")
+
+		cfgPath := filepath.Join(t.TempDir(), "config.json")
 		app.ConfigStore = &config.Store{Path: cfgPath}
 		if err := app.ConfigStore.Save(config.Default()); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(cfgDir, 0o500); err != nil {
-			t.Fatal(err)
+
+		// After Load succeeds and new credentials are written, replace cfgPath with a non-empty directory
+		// so os.Rename inside ConfigStore.Save fails deterministically across macOS, Linux, Windows, and root.
+		app.CredStore = &hookCredStore{
+			CredentialStore: creds,
+			onSet: func(profile string) {
+				if profile == "prod" {
+					_ = os.Remove(cfgPath)
+					_ = os.MkdirAll(filepath.Join(cfgPath, "nested"), 0o755)
+				}
+			},
 		}
-		defer func() { _ = os.Chmod(cfgDir, 0o755) }()
 
 		code := app.Execute(context.Background(), []string{"auth", "rename", "default", "prod"})
-		if os.Geteuid() != 0 {
-			if code != exitcode.GeneralError {
-				t.Fatalf("expected CONFIG_SAVE_ERROR when config dir is read-only, got %d out=%s", code, out.String())
-			}
-			if _, err := creds.Get("default"); err != nil {
-				t.Fatalf("old profile credentials must remain intact on config save failure: %v", err)
-			}
-			if _, err := creds.Get("prod"); !errors.Is(err, auth.ErrNotFound) {
-				t.Fatalf("new profile credentials must be rolled back on config save failure, got err=%v", err)
-			}
+		if code != exitcode.GeneralError {
+			t.Fatalf("expected CONFIG_SAVE_ERROR when config save fails, got %d out=%s", code, out.String())
+		}
+		env := decodeEnvelope(t, out)
+		if env.Error == nil || env.Error.Code != "CONFIG_SAVE_ERROR" {
+			t.Fatalf("expected CONFIG_SAVE_ERROR code, got %+v", env.Error)
+		}
+		if _, err := creds.Get("default"); err != nil {
+			t.Fatalf("old profile credentials must remain intact on config save failure: %v", err)
+		}
+		if _, err := creds.Get("prod"); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatalf("new profile credentials must be rolled back on config save failure, got err=%v", err)
 		}
 	})
 
