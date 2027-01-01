@@ -329,7 +329,9 @@ func extractAllAssetIDs(raw json.RawMessage) []string {
 		return nil
 	}
 	var obj map[string]any
-	if err := json.Unmarshal(trimmed, &obj); err != nil || len(obj) == 0 {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&obj); err != nil || len(obj) == 0 {
 		return nil
 	}
 	var out []string
@@ -383,12 +385,21 @@ func anyToNonEmptyString(v any) string {
 	switch val := v.(type) {
 	case string:
 		return strings.TrimSpace(val)
+	case json.Number:
+		s := strings.TrimSpace(val.String())
+		if s == "" {
+			return ""
+		}
+		if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return s
+		}
+		if _, err := strconv.ParseUint(s, 10, 64); err == nil {
+			return s
+		}
 	case float64:
 		if val == float64(int64(val)) {
 			return strconv.FormatInt(int64(val), 10)
 		}
-	case json.Number:
-		return strings.TrimSpace(val.String())
 	}
 	return ""
 }

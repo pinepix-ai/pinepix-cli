@@ -277,7 +277,7 @@ func downloadSingleJobOutput(
 		fromAssetDownload = true
 	}
 
-	sendAuth := !fromAssetDownload && strings.HasPrefix(downloadURL, client.BaseURL)
+	sendAuth := !fromAssetDownload && isSameOrigin(downloadURL, client.BaseURL)
 	dl, err := client.DownloadToFile(ctx, downloadURL, outPath, sendAuth)
 	if err != nil {
 		return nil, reqID, err
@@ -285,6 +285,46 @@ func downloadSingleJobOutput(
 	dl.JobID = jobID
 	dl.AssetID = targetAssetID
 	return dl, reqID, nil
+}
+
+// isSameOrigin reports whether targetURL and baseURL share the exact same HTTP(S) origin
+// (scheme, case-insensitive hostname, and normalized default port) with no embedded userinfo.
+func isSameOrigin(targetURL, baseURL string) bool {
+	target, err := url.Parse(strings.TrimSpace(targetURL))
+	if err != nil || target.User != nil || target.Opaque != "" {
+		return false
+	}
+	base, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || base.User != nil || base.Opaque != "" {
+		return false
+	}
+	targetScheme := strings.ToLower(target.Scheme)
+	baseScheme := strings.ToLower(base.Scheme)
+	if (targetScheme != "http" && targetScheme != "https") || targetScheme != baseScheme {
+		return false
+	}
+	targetHost := strings.ToLower(target.Hostname())
+	baseHost := strings.ToLower(base.Hostname())
+	if targetHost == "" || baseHost == "" || targetHost != baseHost {
+		return false
+	}
+	targetPort := normalizedOriginPort(targetScheme, target.Port())
+	basePort := normalizedOriginPort(baseScheme, base.Port())
+	return targetPort != "" && targetPort == basePort
+}
+
+func normalizedOriginPort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	switch scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
 }
 
 func setErrorDetail(err error, key string, val any) error {

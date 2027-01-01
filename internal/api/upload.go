@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -97,14 +98,67 @@ func (c *Client) StageSource(ctx context.Context, source string, dryRun bool) (*
 	return c.stageLocalFile(ctx, trimmed, dryRun)
 }
 
+// sanitizeURL strips query parameters, fragments, and userinfo from rawURL so signed URLs or embedded credentials
+// never leak into error messages, stdout JSON, or stderr logs.
+func sanitizeURL(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err == nil && (u.Scheme != "" || u.Host != "") {
+		clean := url.URL{
+			Scheme: u.Scheme,
+			Host:   u.Host,
+			Path:   u.Path,
+		}
+		return clean.String()
+	}
+	// Best-effort fallback for malformed URLs: strip query/fragment and any userinfo before the host.
+	s := trimmed
+	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
+		s = s[:idx]
+	}
+	if schemeIdx := strings.Index(s, "://"); schemeIdx >= 0 {
+		rest := s[schemeIdx+3:]
+		slashIdx := strings.IndexByte(rest, '/')
+		authority := rest
+		pathPart := ""
+		if slashIdx >= 0 {
+			authority = rest[:slashIdx]
+			pathPart = rest[slashIdx:]
+		}
+		if atIdx := strings.LastIndexByte(authority, '@'); atIdx >= 0 {
+			s = s[:schemeIdx+3] + authority[atIdx+1:] + pathPart
+		}
+	}
+	return s
+}
+
+// sanitizeNetError redacts query strings and userinfo from any wrapped *url.Error.
+func sanitizeNetError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		sanitized := *urlErr
+		sanitized.URL = sanitizeURL(urlErr.URL)
+		sanitized.Err = sanitizeNetError(urlErr.Err)
+		return &sanitized
+	}
+	return err
+}
+
 func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string, func(), error) {
+	safeURL := sanitizeURL(rawURL)
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", nil, exitcode.InvalidArg(fmt.Sprintf("invalid media URL %q", rawURL))
+		return "", nil, exitcode.InvalidArg(fmt.Sprintf("invalid media URL %q", safeURL))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "failed creating URL fetch request", err)
+		return "", nil, exitcode.Wrap(exitcode.InvalidArgs, "INVALID_URL", "failed creating URL fetch request", sanitizeNetError(err))
 	}
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
@@ -118,11 +172,12 @@ func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string,
 	}
 	resp, err := dlClient.Do(req)
 	if err != nil {
-		return "", nil, exitcode.Wrap(exitcode.GeneralError, "URL_FETCH_FAILED", fmt.Sprintf("failed downloading %q: %v", rawURL, err), err)
+		safeErr := sanitizeNetError(err)
+		return "", nil, exitcode.Wrap(exitcode.GeneralError, "URL_FETCH_FAILED", fmt.Sprintf("failed downloading %q: %v", safeURL, safeErr), safeErr)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", nil, exitcode.New(exitcode.GeneralError, "URL_FETCH_HTTP_ERROR", fmt.Sprintf("fetching %q returned HTTP %d", rawURL, resp.StatusCode))
+		return "", nil, exitcode.New(exitcode.GeneralError, "URL_FETCH_HTTP_ERROR", fmt.Sprintf("fetching %q returned HTTP %d", safeURL, resp.StatusCode))
 	}
 
 	baseName := path.Base(u.Path)
@@ -158,7 +213,7 @@ func (c *Client) fetchURLToTempFile(ctx context.Context, rawURL string) (string,
 	}
 	if written <= 0 {
 		cleanup()
-		return "", nil, exitcode.InvalidArg(fmt.Sprintf("remote URL %q returned empty body (0 bytes)", rawURL))
+		return "", nil, exitcode.InvalidArg(fmt.Sprintf("remote URL %q returned empty body (0 bytes)", safeURL))
 	}
 	return dstPath, cleanup, nil
 }
@@ -307,7 +362,7 @@ func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int6
 
 	req, err := http.NewRequestWithContext(ctx, method, ticket.UploadURL, f)
 	if err != nil {
-		return exitcode.Wrap(exitcode.GeneralError, "UPLOAD_REQUEST_ERROR", "failed creating presigned upload request", err)
+		return exitcode.Wrap(exitcode.GeneralError, "UPLOAD_REQUEST_ERROR", "failed creating presigned upload request", sanitizeNetError(err))
 	}
 	req.ContentLength = size
 	if contentType != "" {
@@ -332,7 +387,8 @@ func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int6
 
 	resp, err := uploadClient.Do(req)
 	if err != nil {
-		return exitcode.Wrap(exitcode.GeneralError, "UPLOAD_FAILED", fmt.Sprintf("presigned upload failed: %v", err), err)
+		safeErr := sanitizeNetError(err)
+		return exitcode.Wrap(exitcode.GeneralError, "UPLOAD_FAILED", fmt.Sprintf("presigned upload failed: %v", safeErr), safeErr)
 	}
 	defer resp.Body.Close()
 
@@ -354,7 +410,7 @@ func (c *Client) DownloadToFile(ctx context.Context, downloadURL, destPath strin
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
-		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_REQUEST_ERROR", "failed creating download request", err)
+		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_REQUEST_ERROR", "failed creating download request", sanitizeNetError(err))
 	}
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
@@ -379,12 +435,13 @@ func (c *Client) DownloadToFile(ctx context.Context, downloadURL, destPath strin
 
 	resp, err := dlClient.Do(req)
 	if err != nil {
-		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_FAILED", fmt.Sprintf("download failed: %v", err), err)
+		safeErr := sanitizeNetError(err)
+		return nil, exitcode.Wrap(exitcode.GeneralError, "DOWNLOAD_FAILED", fmt.Sprintf("download failed: %v", safeErr), safeErr)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, exitcode.New(exitcode.GeneralError, "DOWNLOAD_HTTP_ERROR", fmt.Sprintf("download returned HTTP %d", resp.StatusCode))
+		return nil, exitcode.New(exitcode.GeneralError, "DOWNLOAD_HTTP_ERROR", fmt.Sprintf("download %q returned HTTP %d", sanitizeURL(downloadURL), resp.StatusCode))
 	}
 
 	dir := filepath.Dir(destPath)

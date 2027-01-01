@@ -85,6 +85,40 @@ func TestAsyncAiTaskWithoutIDFails(t *testing.T) {
 	}
 }
 
+func TestBillableJobWithoutIDNonTerminalFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		resp map[string]any
+		args []string
+	}{
+		{
+			name: "queued without jobId waiting",
+			resp: map[string]any{"status": "QUEUED"},
+			args: []string{"image", "run", "--prompt", "p", "--model", "img-a", "--idempotency-key", "idem-missing-1"},
+		},
+		{
+			name: "empty body with no-wait",
+			resp: map[string]any{},
+			args: []string{"image", "run", "--prompt", "p", "--model", "img-a", "--no-wait", "--idempotency-key", "idem-missing-2"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run, _ := newContractApp(t, map[string]any{
+				"POST /v1/images/generations": tc.resp,
+			})
+			code, errBody := run(tc.args...)
+			if code != exitcode.GeneralError || errBody["code"] != "JOB_ID_MISSING" {
+				t.Fatalf("expected JOB_ID_MISSING (exit 1), got code=%d error=%v", code, errBody)
+			}
+			details, _ := errBody["details"].(map[string]any)
+			wantKey := tc.args[len(tc.args)-1]
+			if details["idempotencyKey"] != wantKey {
+				t.Fatalf("expected details.idempotencyKey=%q, got %v", wantKey, details)
+			}
+		})
+	}
+}
+
 func TestGenerationFillsRequiredModel(t *testing.T) {
 	job := map[string]any{"id": "1", "status": "PENDING"}
 	model := func(code string, mask bool, refs int) map[string]any {
