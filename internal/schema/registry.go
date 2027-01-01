@@ -945,7 +945,7 @@ var registry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "projectId", Type: "string", Required: true, Description: "Target FlowCanvas project ID."},
 			{Name: "input", Type: "string", Required: true, Description: "Path to declarative draft JSON file ({groups[], nodes[]}), or '-' to read from stdin."},
-			{Name: "idempotency-key", Type: "string", Description: "Optional stable key stored as draftKey metadata; repeating with the same key returns existing node/group IDs with reused=true without writing."},
+			{Name: "idempotency-key", Type: "string", Description: "Optional stable key stored as draftKey/draftHash metadata (derived deterministically from projectId + normalized input when omitted); repeating with the same input returns existing IDs with reused=true only before the canvas is saved in the web UI."},
 		},
 		Example: "pinepix canvas draft 123456 --input ./storyboard-draft.json --idempotency-key ep1-draft-v1 --output json",
 	},

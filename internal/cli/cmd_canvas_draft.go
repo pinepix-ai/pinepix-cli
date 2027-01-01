@@ -23,6 +23,10 @@ import (
 
 const (
 	maxCanvasDraftInputBytes = 4 << 20 // 4 MiB guard aligned with server CanvasProjectService
+	maxCanvasDocBytes        = 4 << 20 // 4 MiB serialized doc guard aligned with server CanvasProjectService
+	maxCanvasNodes           = 2000    // aligned with server CanvasProjectService.MAX_NODES
+	maxCanvasEdges           = 4000    // aligned with server CanvasProjectService.MAX_EDGES
+	maxCanvasAssetRefs       = 500     // aligned with server CanvasProjectService.MAX_ASSET_REFS
 	maxCanvasDraftAttempts   = 4       // initial CAS attempt + up to 3 conflict retries
 
 	canvasNodeWidthGenerate = 400.0
@@ -108,12 +112,16 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 			if err := normalizeAndValidateCanvasDraft(draft); err != nil {
 				return err
 			}
+			inputHash, err := canvasDraftInputHash(draft)
+			if err != nil {
+				return err
+			}
 
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
-			idemKey := a.idempotencyKey()
+			idemKey := resolveCanvasDraftIdempotencyKey(a.flags.IdempotencyKey, projectID, inputHash)
 			endpoint := "/v1/canvas-projects/" + url.PathEscape(projectID)
 
 			var lastConflictErr error
@@ -121,16 +129,23 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 				var project map[string]any
 				getMeta, err := client.DoJSON(cmd.Context(), http.MethodGet, endpoint, nil, &project, nil)
 				if err != nil {
-					return err
+					return withCanvasDraftErrorDetails(err, idemKey, nil, false)
 				}
 				currentVersion, ok := intFromJSONValue(project["version"])
 				if !ok {
-					return exitcode.New(exitcode.GeneralError, "CANVAS_VERSION_MISSING", "server returned canvas project without optimistic lock version")
+					return withCanvasDraftErrorDetails(
+						exitcode.New(exitcode.GeneralError, "CANVAS_VERSION_MISSING", "server returned canvas project without optimistic lock version"),
+						idemKey, nil, false,
+					)
 				}
 				doc := normalizeCanvasDocMap(project["doc"])
 
-				if existingNodes, existingGroups, found := findExistingCanvasDraft(doc, draft, idemKey); found {
-					return a.emitSuccess(cmd.CommandPath(), profile, metaRequestID(getMeta), map[string]any{
+				existingNodes, existingGroups, missingClientIDs, found, err := findExistingCanvasDraft(doc, draft, idemKey, inputHash)
+				if err != nil {
+					return withCanvasDraftErrorDetails(err, idemKey, nil, false)
+				}
+				if found {
+					resp := map[string]any{
 						"project_id":      projectID,
 						"version":         currentVersion,
 						"reused":          true,
@@ -138,10 +153,17 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 						"nodes":           existingNodes,
 						"groups":          existingGroups,
 						"canvas_url":      resolveCanvasWebURL(client.BaseURL, projectID, project),
-					})
+					}
+					if len(missingClientIDs) > 0 {
+						resp["missing_client_ids"] = missingClientIDs
+					}
+					return a.emitSuccess(cmd.CommandPath(), profile, metaRequestID(getMeta), resp)
 				}
 
-				mergedDoc, nodeMaps, groupMaps := mergeCanvasDraftIntoDoc(doc, draft, idemKey)
+				mergedDoc, nodeMaps, groupMaps := mergeCanvasDraftIntoDoc(doc, draft, idemKey, inputHash)
+				if err := validateCanvasDocLimits(mergedDoc); err != nil {
+					return withCanvasDraftErrorDetails(err, idemKey, nil, false)
+				}
 				patch := map[string]any{
 					"version": currentVersion,
 					"doc":     mergedDoc,
@@ -167,7 +189,7 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 						lastConflictErr = err
 						continue
 					}
-					return err
+					return withCanvasDraftErrorDetails(err, idemKey, patchMeta, true)
 				}
 
 				finalVersion := currentVersion + 1
@@ -185,7 +207,7 @@ func (a *App) newCanvasDraftCmd() *cobra.Command {
 				})
 			}
 
-			return lastConflictErr
+			return withCanvasDraftErrorDetails(lastConflictErr, idemKey, nil, false)
 		},
 	}
 	cmd.Flags().StringVar(&inputPath, "input", "", "Path to declarative storyboard draft JSON file, or '-' to read from stdin (required)")
@@ -211,9 +233,14 @@ func (a *App) readCanvasDraftInput(inputPath string) (*canvasDraftInput, error) 
 			return nil, exitcode.Wrap(exitcode.InvalidArgs, "INPUT_READ_ERROR", "failed reading --input from stdin", err)
 		}
 	} else {
-		raw, err = os.ReadFile(p)
+		f, openErr := os.Open(p)
+		if openErr != nil {
+			return nil, exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", fmt.Sprintf("cannot read draft input file %q", p), openErr)
+		}
+		defer func() { _ = f.Close() }()
+		raw, err = io.ReadAll(io.LimitReader(f, maxCanvasDraftInputBytes+1))
 		if err != nil {
-			return nil, exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", fmt.Sprintf("cannot read draft input file %q", p), err)
+			return nil, exitcode.Wrap(exitcode.InvalidArgs, "INPUT_READ_ERROR", fmt.Sprintf("cannot read draft input file %q", p), err)
 		}
 	}
 	if len(raw) > maxCanvasDraftInputBytes {
@@ -243,7 +270,9 @@ func normalizeAndValidateCanvasDraft(draft *canvasDraftInput) error {
 
 	seenGroupIDs := make(map[string]struct{}, len(draft.Groups))
 	seenNodeIDs := make(map[string]struct{})
+	seenRefAssets := make(map[string]struct{})
 	totalNodes := 0
+	totalEdges := 0
 
 	for gi := range draft.Groups {
 		g := &draft.Groups[gi]
@@ -268,6 +297,10 @@ func normalizeAndValidateCanvasDraft(draft *canvasDraftInput) error {
 				return err
 			}
 			totalNodes++
+			totalEdges += len(g.Nodes[ni].References)
+			for _, ref := range g.Nodes[ni].References {
+				seenRefAssets[ref] = struct{}{}
+			}
 		}
 	}
 
@@ -277,10 +310,24 @@ func normalizeAndValidateCanvasDraft(draft *canvasDraftInput) error {
 			return err
 		}
 		totalNodes++
+		totalEdges += len(draft.Nodes[ni].References)
+		for _, ref := range draft.Nodes[ni].References {
+			seenRefAssets[ref] = struct{}{}
+		}
 	}
 
 	if totalNodes == 0 {
 		return exitcode.InvalidArg("draft input must contain at least one node")
+	}
+	plannedNodes := len(draft.Groups) + totalNodes + len(seenRefAssets)
+	if plannedNodes > maxCanvasNodes {
+		return exitcode.InvalidArg(fmt.Sprintf("canvas draft produces %d nodes, exceeding maximum allowed %d", plannedNodes, maxCanvasNodes))
+	}
+	if totalEdges > maxCanvasEdges {
+		return exitcode.InvalidArg(fmt.Sprintf("canvas draft produces %d edges, exceeding maximum allowed %d", totalEdges, maxCanvasEdges))
+	}
+	if len(seenRefAssets) > maxCanvasAssetRefs {
+		return exitcode.InvalidArg(fmt.Sprintf("canvas draft references %d unique assets, exceeding maximum allowed %d", len(seenRefAssets), maxCanvasAssetRefs))
 	}
 	return nil
 }
@@ -310,8 +357,8 @@ func validateAndNormalizeDraftNode(node *canvasDraftNode, fieldPath string, seen
 		}
 		if node.DurationSeconds == 0 {
 			node.DurationSeconds = 5
-		} else if node.DurationSeconds < 1 || node.DurationSeconds > 60 {
-			return exitcode.InvalidArg(fieldPath + ".duration_seconds must be between 1 and 60")
+		} else if node.DurationSeconds < 1 || node.DurationSeconds > 30 {
+			return exitcode.InvalidArg(fieldPath + ".duration_seconds must be between 1 and 30")
 		}
 		if node.AspectRatio == "" {
 			node.AspectRatio = "16:9"
@@ -336,6 +383,7 @@ func validateAndNormalizeDraftNode(node *canvasDraftNode, fieldPath string, seen
 		if node.Text == "" {
 			node.Text = node.Prompt
 		}
+		node.Prompt = ""
 		if node.Text == "" {
 			return exitcode.InvalidArg(fieldPath + ".prompt (or text) is required for text nodes")
 		}
@@ -375,7 +423,7 @@ func normalizeCanvasDocMap(raw any) map[string]any {
 	return doc
 }
 
-func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKey string) ([]canvasDraftNodeMapping, []canvasDraftGroupMapping, bool) {
+func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKey, inputHash string) ([]canvasDraftNodeMapping, []canvasDraftGroupMapping, []string, bool, error) {
 	rawNodes, _ := doc["nodes"].([]any)
 	foundNodesByClient := make(map[string]string)
 	foundGroupsByClient := make(map[string]string)
@@ -394,6 +442,19 @@ func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKe
 		}
 		if strFromAny(data["draftKey"]) != idemKey {
 			continue
+		}
+		if existingHash := strFromAny(data["draftHash"]); existingHash != "" && inputHash != "" && existingHash != inputHash {
+			return nil, nil, nil, false, exitcode.WithDetails(
+				exitcode.InvalidArgs,
+				"IDEMPOTENCY_KEY_REUSED",
+				fmt.Sprintf("idempotency key %q was already used with a different draft input; use a new --idempotency-key or pass the original input", idemKey),
+				map[string]any{
+					"idempotencyKey":    idemKey,
+					"existingDraftHash": existingHash,
+					"inputDraftHash":    inputHash,
+				},
+				"",
+			)
 		}
 		nodeID := strFromAny(m["id"])
 		if nodeID == "" {
@@ -414,16 +475,27 @@ func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKe
 		}
 	}
 	if !matchedAny {
-		return nil, nil, false
+		return nil, nil, nil, false, nil
 	}
 
 	// Order returned mappings according to draft input order first, then any remaining persisted entries.
 	orderedGroups := make([]canvasDraftGroupMapping, 0, len(foundGroupsByClient))
 	seenGroups := make(map[string]struct{}, len(foundGroupsByClient))
+	missingClientIDs := make([]string, 0)
+	seenMissing := make(map[string]struct{})
+	appendMissing := func(clientID string) {
+		if _, dup := seenMissing[clientID]; dup {
+			return
+		}
+		seenMissing[clientID] = struct{}{}
+		missingClientIDs = append(missingClientIDs, clientID)
+	}
 	for _, g := range draft.Groups {
 		if gid, ok := foundGroupsByClient[g.ClientID]; ok {
 			orderedGroups = append(orderedGroups, canvasDraftGroupMapping{ClientID: g.ClientID, GroupID: gid})
 			seenGroups[g.ClientID] = struct{}{}
+		} else {
+			appendMissing(g.ClientID)
 		}
 	}
 	for _, eg := range extraGroups {
@@ -439,6 +511,8 @@ func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKe
 		if nid, ok := foundNodesByClient[clientID]; ok {
 			orderedNodes = append(orderedNodes, canvasDraftNodeMapping{ClientID: clientID, NodeID: nid})
 			seenNodes[clientID] = struct{}{}
+		} else {
+			appendMissing(clientID)
 		}
 	}
 	for _, g := range draft.Groups {
@@ -456,10 +530,10 @@ func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKe
 		}
 	}
 
-	return orderedNodes, orderedGroups, true
+	return orderedNodes, orderedGroups, missingClientIDs, true, nil
 }
 
-func mergeCanvasDraftIntoDoc(doc map[string]any, draft *canvasDraftInput, idemKey string) (map[string]any, []canvasDraftNodeMapping, []canvasDraftGroupMapping) {
+func mergeCanvasDraftIntoDoc(doc map[string]any, draft *canvasDraftInput, idemKey, inputHash string) (map[string]any, []canvasDraftNodeMapping, []canvasDraftGroupMapping) {
 	existingNodes, _ := doc["nodes"].([]any)
 	existingEdges, _ := doc["edges"].([]any)
 
@@ -531,6 +605,7 @@ func mergeCanvasDraftIntoDoc(doc map[string]any, draft *canvasDraftInput, idemKe
 					"mediaType":       "image",
 					"stale":           false,
 					"draftKey":        idemKey,
+					"draftHash":       inputHash,
 					"draftRefAssetId": aid,
 				},
 			}
@@ -559,7 +634,7 @@ func mergeCanvasDraftIntoDoc(doc map[string]any, draft *canvasDraftInput, idemKe
 				n := nodes[j]
 				nw, nh := draftNodeDimensions(n.Type)
 				nodeID := allocateUniqueID(fmt.Sprintf("draft-node-%s-%s", keyPrefix, sanitizeDraftID(n.ClientID)), usedNodeIDs)
-				canvasNode, edges := buildCanvasDraftNodeObject(nodeID, n, colX, rowY, parentGroupID, idemKey, refNodeByAsset, usedEdgeIDs, keyPrefix)
+				canvasNode, edges := buildCanvasDraftNodeObject(nodeID, n, colX, rowY, parentGroupID, idemKey, inputHash, refNodeByAsset, usedEdgeIDs, keyPrefix)
 				nextNodes = append(nextNodes, canvasNode)
 				nextEdges = append(nextEdges, edges...)
 				nodeMappings = append(nodeMappings, canvasDraftNodeMapping{
@@ -609,6 +684,7 @@ func mergeCanvasDraftIntoDoc(doc map[string]any, draft *canvasDraftInput, idemKe
 				"label":         g.Title,
 				"title":         g.Title,
 				"draftKey":      idemKey,
+				"draftHash":     inputHash,
 				"draftClientId": g.ClientID,
 			},
 		}
@@ -636,7 +712,7 @@ func buildCanvasDraftNodeObject(
 	nodeID string,
 	n canvasDraftNode,
 	x, y float64,
-	parentGroupID, idemKey string,
+	parentGroupID, idemKey, inputHash string,
 	refNodeByAsset map[string]string,
 	usedEdgeIDs map[string]struct{},
 	keyPrefix string,
@@ -656,6 +732,7 @@ func buildCanvasDraftNodeObject(
 			"type":          "kalo-text",
 			"text":          textBody,
 			"draftKey":      idemKey,
+			"draftHash":     inputHash,
 			"draftClientId": n.ClientID,
 		}
 		if n.Title != "" {
@@ -696,6 +773,7 @@ func buildCanvasDraftNodeObject(
 			"status":        "idle",
 			"error":         "",
 			"draftKey":      idemKey,
+			"draftHash":     inputHash,
 			"draftClientId": n.ClientID,
 		}
 		if n.Title != "" {
@@ -714,7 +792,8 @@ func buildCanvasDraftNodeObject(
 					"sourceHandle": "media-out",
 					"targetHandle": "gen-in",
 					"data": map[string]any{
-						"draftKey": idemKey,
+						"draftKey":  idemKey,
+						"draftHash": inputHash,
 					},
 				})
 				mentionName := fmt.Sprintf("图片%d", idx+1)
@@ -879,6 +958,145 @@ func sanitizeWebURL(raw string) string {
 func shortDraftHash(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:4])
+}
+
+func canvasDraftInputHash(draft *canvasDraftInput) (string, error) {
+	canonical, err := json.Marshal(draft)
+	if err != nil {
+		return "", exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "failed canonicalizing draft input", err)
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func resolveCanvasDraftIdempotencyKey(explicitKey, projectID, inputHash string) string {
+	if key := strings.TrimSpace(explicitKey); key != "" {
+		return key
+	}
+	sum := sha256.Sum256([]byte("canvas-draft:" + projectID + ":" + inputHash))
+	return "draft-" + hex.EncodeToString(sum[:16])
+}
+
+func withCanvasDraftErrorDetails(err error, idemKey string, patchMeta *api.ResponseMeta, attemptedPatch bool) error {
+	if err == nil || idemKey == "" {
+		return err
+	}
+	details := map[string]any{
+		"idempotencyKey": idemKey,
+	}
+	unknown := attemptedPatch && isCanvasDraftOutcomeUnknown(err, patchMeta)
+	if unknown {
+		details["outcomeUnknown"] = true
+	}
+	err = exitcode.AddDetails(err, details)
+	if unknown {
+		var ce *exitcode.CodedError
+		if errors.As(err, &ce) {
+			ce.Message += "; the server may have saved this draft, so retry with --idempotency-key " + idemKey
+		}
+	}
+	return err
+}
+
+func isCanvasDraftOutcomeUnknown(err error, meta *api.ResponseMeta) bool {
+	if meta != nil {
+		return meta.StatusCode >= http.StatusInternalServerError || meta.StatusCode < http.StatusMultipleChoices
+	}
+	switch exitcode.AsCoded(err).ErrCode {
+	case "NETWORK_ERROR", "REQUEST_TIMEOUT", "RESPONSE_READ_ERROR":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateCanvasDocLimits(doc map[string]any) error {
+	nodes, _ := doc["nodes"].([]any)
+	edges, _ := doc["edges"].([]any)
+	if len(nodes) > maxCanvasNodes {
+		return exitcode.InvalidArg(fmt.Sprintf("merged canvas has %d nodes, exceeding maximum allowed %d", len(nodes), maxCanvasNodes))
+	}
+	if len(edges) > maxCanvasEdges {
+		return exitcode.InvalidArg(fmt.Sprintf("merged canvas has %d edges, exceeding maximum allowed %d", len(edges), maxCanvasEdges))
+	}
+	assetRefs := countCanvasDocAssetRefs(nodes)
+	if assetRefs > maxCanvasAssetRefs {
+		return exitcode.InvalidArg(fmt.Sprintf("merged canvas references %d unique assets, exceeding maximum allowed %d", assetRefs, maxCanvasAssetRefs))
+	}
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return exitcode.Wrap(exitcode.InvalidArgs, "INVALID_JSON", "failed encoding merged canvas document", err)
+	}
+	if len(encoded) > maxCanvasDocBytes {
+		return exitcode.InvalidArg("merged canvas document exceeds maximum allowed size (4 MiB)")
+	}
+	return nil
+}
+
+func countCanvasDocAssetRefs(nodes []any) int {
+	ids := make(map[string]struct{})
+	addSingle := func(raw any) {
+		switch v := raw.(type) {
+		case string:
+			if s := strings.TrimSpace(v); s != "" {
+				ids[s] = struct{}{}
+			}
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 && v == math.Trunc(v) {
+				ids[strconv.FormatInt(int64(v), 10)] = struct{}{}
+			}
+		case int:
+			if v > 0 {
+				ids[strconv.Itoa(v)] = struct{}{}
+			}
+		case int64:
+			if v > 0 {
+				ids[strconv.FormatInt(v, 10)] = struct{}{}
+			}
+		case json.Number:
+			if n, err := v.Int64(); err == nil && n > 0 {
+				ids[strconv.FormatInt(n, 10)] = struct{}{}
+			}
+		}
+	}
+	addMulti := func(raw any) {
+		switch list := raw.(type) {
+		case []any:
+			for _, item := range list {
+				addSingle(item)
+			}
+		case []string:
+			for _, item := range list {
+				addSingle(item)
+			}
+		}
+	}
+	extractMap := func(m map[string]any) {
+		addSingle(m["assetId"])
+		addSingle(m["asset_id"])
+		addMulti(m["assetIds"])
+		addMulti(m["asset_ids"])
+	}
+	for _, raw := range nodes {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		extractMap(m)
+		data, _ := m["data"].(map[string]any)
+		if data == nil {
+			continue
+		}
+		extractMap(data)
+		if history, ok := data["history"].([]any); ok {
+			for _, entry := range history {
+				if em, ok := entry.(map[string]any); ok {
+					extractMap(em)
+				}
+			}
+		}
+	}
+	return len(ids)
 }
 
 func sanitizeDraftID(raw string) string {

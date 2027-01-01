@@ -546,7 +546,7 @@ var extensionRegistry = map[string]CommandSchema{
 			{Name: "aspect-ratio", Type: "string", Description: "Optional aspect ratio."},
 			{Name: "ref", Type: "string[]", Description: "Reference asset IDs (referenceAssetIds; omitted L01:multiview automatically uses the location main image on the server)."},
 			{Name: "cache-key", Type: "string", Description: "Optional cache key."},
-			{Name: "character-layout", Type: "string", Enum: []string{"dual_panel_60_40", "three_view", "single_portrait", "closeup_face"}, Description: "Optional character casting sheet layout hint appended to prompt."},
+			{Name: "character-layout", Type: "string", Enum: []string{"dual_panel_60_40", "three_view", "single_portrait", "closeup_face"}, Description: "Optional character casting sheet layout hint appended to prompt (project-level character subjects only; cannot combine with --episode; closeup_face auto-normalizes <id> to <id>:face)."},
 			{Name: "scene-multiview", Type: "boolean", Default: false, Description: "Normalize subject to <locationId>:multiview for a 2x2 scene four-view reference sheet (project-level only; cannot combine with --episode)."},
 			{Name: "extra", Type: "json", Description: "Additional JSON fields."},
 			{Name: "no-wait", Type: "boolean", Default: false, Description: "Return immediately with jobId."},

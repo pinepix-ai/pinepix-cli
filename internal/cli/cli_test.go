@@ -771,7 +771,7 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 			okResp("tr-dr-get", map[string]any{"id": "dr-1", "version": 2, "bible": map[string]any{"world": "cyber"}})
 		case "/v1/drama/projects/dr-1/episodes":
 			okResp("tr-dr-eps", []map[string]any{
-				{"episodeNumber": 1, "version": 1, "script": map[string]any{"title": "Ep1"}, "storyboard": map[string]any{"shots": []any{}}},
+				{"id": "ep-1", "projectId": "dr-1", "number": 1, "script": map[string]any{"title": "Ep1"}, "storyboard": map[string]any{"shots": []any{}}, "updatedAt": "2027-01-01T00:00:00Z"},
 			})
 		case "/v1/drama/projects/dr-1/bible":
 			var body map[string]any
@@ -782,12 +782,12 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["drama_script_put"] = body
-			okResp("tr-dr-script", map[string]any{"episodeNumber": 1, "version": 2, "script": body["script"]})
+			okResp("tr-dr-script", map[string]any{"id": "ep-1", "projectId": "dr-1", "number": 1, "script": body["script"], "updatedAt": "2027-01-01T00:01:00Z"})
 		case "/v1/drama/projects/dr-1/episodes/1/storyboard":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			recorded["drama_board_put"] = body
-			okResp("tr-dr-board", map[string]any{"episodeNumber": 1, "version": 2, "storyboard": body["storyboard"]})
+			okResp("tr-dr-board", map[string]any{"id": "ep-1", "projectId": "dr-1", "number": 1, "storyboard": body["storyboard"], "updatedAt": "2027-01-01T00:02:00Z"})
 		case "/v1/team":
 			okResp("tr-team", map[string]any{"id": "team-1", "name": "Studio"})
 		case "/v1/jobs/job-multi-4":
@@ -907,8 +907,8 @@ func TestPhase2WorkflowsMultiDownloadAndHeadlessFileStore(t *testing.T) {
 	if code := app.Execute(context.Background(), []string{"drama", "push", "dr-1", "--dir", dramaDir}); code != exitcode.OK {
 		t.Fatalf("drama push failed: %d %s", code, out.String())
 	}
-	if recorded["drama_bible_put"]["version"].(float64) != 2 || recorded["drama_script_put"]["version"].(float64) != 1 || recorded["drama_board_put"]["version"].(float64) != 1 {
-		t.Fatalf("expected drama push bible/script/storyboard versions, got bible=%+v script=%+v board=%+v",
+	if recorded["drama_bible_put"]["version"].(float64) != 2 || recorded["drama_script_put"]["version"].(float64) != 3 || recorded["drama_board_put"]["version"].(float64) != 4 {
+		t.Fatalf("expected drama push bible/script/storyboard project versions 2/3/4, got bible=%+v script=%+v board=%+v",
 			recorded["drama_bible_put"], recorded["drama_script_put"], recorded["drama_board_put"])
 	}
 
