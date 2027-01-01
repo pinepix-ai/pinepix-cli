@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -112,6 +113,9 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 
 			plan, err := upgrader.ResolvePlan(cmd.Context(), opts)
 			if err != nil {
+				if errors.Is(err, update.ErrInvalidOption) {
+					return exitcode.InvalidArg(err.Error())
+				}
 				return exitcode.Wrap(exitcode.GeneralError, "UPGRADE_CHECK_FAILED", "failed resolving CLI release", err)
 			}
 			if a.Updates != nil && strings.EqualFold(opts.Version, "latest") {
@@ -150,7 +154,7 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 					"checksumsUrl":     plan.ChecksumsURL,
 					"binaryPath":       plan.BinaryPath,
 					"skillsWillUpdate": plan.SkillsWillUpdate,
-					"upgradeCommand":   buildUpgradeConfirmCommand(verReq, cleanSource, baseURL, noSkills),
+					"upgradeCommand":   buildUpgradeConfirmCommand(verReq, cleanSource, cdnBaseURL, baseURL, noSkills),
 				})
 			}
 
@@ -169,7 +173,7 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 			}
 
 			if !yes {
-				nextAction := buildUpgradeConfirmCommand(verReq, cleanSource, baseURL, noSkills)
+				nextAction := buildUpgradeConfirmCommand(verReq, cleanSource, cdnBaseURL, baseURL, noSkills)
 				return exitcode.ConfirmationError(
 					"UPGRADE_CONFIRMATION_REQUIRED",
 					fmt.Sprintf("upgrading pinepix from %s to %s requires user confirmation; ask the user and re-run with --yes", plan.CurrentVersion, plan.TargetVersion),
@@ -240,13 +244,16 @@ func (a *App) resolveUpgrader() *update.Upgrader {
 	}
 }
 
-func buildUpgradeConfirmCommand(verReq, source, baseURL string, noSkills bool) string {
+func buildUpgradeConfirmCommand(verReq, source, cdnBaseURL, baseURL string, noSkills bool) string {
 	parts := []string{"pinepix", "upgrade"}
 	if verReq != "" && !strings.EqualFold(verReq, "latest") {
 		parts = append(parts, "--version", verReq)
 	}
 	if source != "" && source != update.SourceCDN {
 		parts = append(parts, "--source", source)
+	}
+	if strings.TrimSpace(cdnBaseURL) != "" {
+		parts = append(parts, "--cdn-base-url", strings.TrimSpace(cdnBaseURL))
 	}
 	if strings.TrimSpace(baseURL) != "" {
 		parts = append(parts, "--base-url", strings.TrimSpace(baseURL))
@@ -282,8 +289,8 @@ func (a *App) newBriefingCmd() *cobra.Command {
 				if update.Newer(latest, resp.RecommendedCLI) || resp.RecommendedCLI == "" {
 					resp.RecommendedCLI = latest
 				}
-				if strings.TrimSpace(resp.UpgradeHint) == "" || update.Newer(latest, resp.RecommendedCLI) || !strings.Contains(resp.UpgradeHint, latest) {
-					resp.UpgradeHint = upgradeHint(a.currentVersion(), latest)
+				if strings.TrimSpace(resp.UpgradeHint) == "" || !strings.Contains(resp.UpgradeHint, resp.RecommendedCLI) {
+					resp.UpgradeHint = upgradeHint(a.currentVersion(), resp.RecommendedCLI)
 				}
 			}
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)

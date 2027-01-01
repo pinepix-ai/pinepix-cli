@@ -40,7 +40,13 @@ func (a *App) NewRootCmd() *cobra.Command {
 			if a.flags.HasTaskBudget {
 				_, err = a.resolveTaskBudget(taskKey)
 			}
-			return err
+			if err != nil {
+				return err
+			}
+			if a.onCommandResolved != nil {
+				a.onCommandResolved(cmd)
+			}
+			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if showVersion {
@@ -106,9 +112,20 @@ func (a *App) NewRootCmd() *cobra.Command {
 // Execute runs the CLI with args and returns the semantic exit code.
 func (a *App) Execute(ctx context.Context, args []string) int {
 	a.suppressUpdateNotice = false
+	a.updateResult = func() update.Result { return update.Result{} }
+	var finishUpdateCheck func()
+	a.onCommandResolved = func(cmd *cobra.Command) {
+		finishUpdateCheck = a.startUpdateCheck(cmd.Context(), cmd)
+	}
+	defer func() {
+		a.onCommandResolved = nil
+		if finishUpdateCheck != nil {
+			finishUpdateCheck()
+		}
+	}()
+
 	root := a.NewRootCmd()
 	root.SetArgs(args)
-	defer a.startUpdateCheck(ctx, args)()
 
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
@@ -145,23 +162,41 @@ func (a *App) Execute(ctx context.Context, args []string) int {
 
 // startUpdateCheck looks for a newer release while the command runs. The returned
 // function prints the notice on stderr, at most once per check interval.
-func (a *App) startUpdateCheck(ctx context.Context, args []string) func() {
+func (a *App) startUpdateCheck(ctx context.Context, cmd *cobra.Command) func() {
 	a.updateResult = func() update.Result { return update.Result{} }
-	// Shell completion must stay silent; upgrade performs its own live lookup.
-	if a.Updates == nil || (len(args) > 0 && (args[0] == "completion" || strings.HasPrefix(args[0], "__complete") || args[0] == "upgrade" || args[0] == "update")) {
+	// Skip local-only commands, shell completion, and self-upgrade after full subcommand resolution.
+	if a.Updates == nil || shouldSkipUpdateCheck(cmd) {
 		return func() {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	ch := make(chan update.Result, 1)
 	go func() { ch <- a.Updates.Check(ctx) }()
 	a.updateResult = sync.OnceValue(func() update.Result { return <-ch })
 	return func() {
-		if a.suppressUpdateNotice {
+		if a.suppressUpdateNotice || a.ErrOut == nil {
 			return
 		}
 		if r := a.updateResult(); r.Fresh {
 			_, _ = fmt.Fprintln(a.ErrOut, upgradeHint(a.currentVersion(), r.Latest))
 		}
 	}
+}
+
+func shouldSkipUpdateCheck(cmd *cobra.Command) bool {
+	if cmd == nil || cmd.Parent() == nil {
+		return true
+	}
+	for c := cmd; c != nil; c = c.Parent() {
+		name := c.Name()
+		if name == "completion" || strings.HasPrefix(name, "__complete") ||
+			name == "upgrade" || name == "update" ||
+			name == "help" || name == "version" || name == "schema" {
+			return true
+		}
+	}
+	return false
 }
 
 func upgradeHint(current, latest string) string {

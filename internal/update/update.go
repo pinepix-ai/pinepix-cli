@@ -75,33 +75,54 @@ func (c *Checker) now() time.Time {
 
 // Check never returns an error: a failed lookup must not affect the user's command.
 func (c *Checker) Check(ctx context.Context) Result {
-	if !releasePattern.MatchString(c.Current) {
+	c.mu.Lock()
+	current := c.Current
+	if !releasePattern.MatchString(current) {
+		c.mu.Unlock()
 		return Result{} // development build
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	st := c.load()
 	now := c.now()
-	fresh := false
+	needFetch := false
 	if age := now.Sub(st.CheckedAt); age < 0 || age >= checkInterval {
 		// Record the attempt first. If the state cannot be saved, skip the lookup
 		// so that read-only homes do not pay for a request on every command.
 		st.CheckedAt = now
 		if c.save(st) != nil {
+			c.mu.Unlock()
 			return Result{}
 		}
-		fresh = true
-		if latest, err := c.fetch(ctx, fetchTimeout); err == nil && latest != "" {
-			st.Latest = latest
-			_ = c.save(st)
-		}
+		needFetch = true
 	}
-	latest := pickNewest(st.Latest, c.observed)
-	if !Newer(latest, c.Current) {
+	if !needFetch {
+		latest := pickNewest(st.Latest, c.observed)
+		c.mu.Unlock()
+		if !Newer(latest, current) {
+			return Result{}
+		}
+		return Result{Latest: latest, Fresh: false}
+	}
+	c.mu.Unlock()
+
+	fetched, fetchErr := c.fetch(ctx, fetchTimeout)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current = c.Current
+	if !releasePattern.MatchString(current) {
 		return Result{}
 	}
-	return Result{Latest: latest, Fresh: fresh}
+	st = c.load()
+	if fetchErr == nil && fetched != "" {
+		st.Latest = pickNewest(fetched, st.Latest)
+		_ = c.save(st)
+	}
+	latest := pickNewest(st.Latest, c.observed)
+	if !Newer(latest, current) {
+		return Result{}
+	}
+	return Result{Latest: latest, Fresh: true}
 }
 
 // CheckNow bypasses the 24h interval, queries the remote latest version directly, and refreshes the cache.
@@ -164,6 +185,19 @@ func (c *Checker) ObservedNewer() string {
 	return c.observed
 }
 
+// CachedNewer returns the newest release known from in-memory observations or the local cache file
+// without performing any network I/O.
+func (c *Checker) CachedNewer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st := c.load()
+	latest := pickNewest(st.Latest, c.observed)
+	if !Newer(latest, c.Current) {
+		return ""
+	}
+	return latest
+}
+
 // MarkInstalled updates the local cache after a successful self-upgrade.
 func (c *Checker) MarkInstalled(ver string) {
 	clean, ok := NormalizeVersion(ver)
@@ -195,6 +229,9 @@ func (c *Checker) fetch(ctx context.Context, timeout time.Duration) (string, err
 }
 
 func fetchLatestText(ctx context.Context, client *http.Client, targetURL string, timeout time.Duration) (string, error) {
+	if err := validateDownloadURL(targetURL, "latest release URL"); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)

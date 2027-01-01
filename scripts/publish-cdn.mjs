@@ -10,6 +10,40 @@ export const DEFAULT_CDN_ORIGIN = 'https://statics.pinepixai.com';
 export const DEFAULT_OBJECT_PREFIX = 'cli';
 export const DEFAULT_REGION = 'ap-hongkong';
 
+export const REQUIRED_TARGETS = [
+  { goos: 'darwin', goarch: 'amd64', ext: 'tar.gz' },
+  { goos: 'darwin', goarch: 'arm64', ext: 'tar.gz' },
+  { goos: 'linux', goarch: 'amd64', ext: 'tar.gz' },
+  { goos: 'linux', goarch: 'arm64', ext: 'tar.gz' },
+  { goos: 'windows', goarch: 'amd64', ext: 'zip' },
+  { goos: 'windows', goarch: 'arm64', ext: 'zip' },
+];
+
+export function expectedArchiveNames(tag) {
+  const cleanVersion = String(tag || '').trim().replace(/^v/, '');
+  return REQUIRED_TARGETS.map(({ goos, goarch, ext }) => `pinepix_${cleanVersion}_${goos}_${goarch}.${ext}`);
+}
+
+export function parseChecksumsFile(content) {
+  const map = new Map();
+  const lines = String(content || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^([0-9a-fA-F]{64})\s+\*?(\S+)$/.exec(line);
+    if (!match) {
+      throw new Error(`Malformed checksums.txt line: "${line}"`);
+    }
+    const sha = match[1].toLowerCase();
+    const name = match[2];
+    if (map.has(name) && map.get(name) !== sha) {
+      throw new Error(`Conflicting SHA-256 entries for ${name} in checksums.txt`);
+    }
+    map.set(name, sha);
+  }
+  return map;
+}
+
 export function resolveCosHost(cosHost, env = process.env) {
   const host = String(cosHost || env.TENCENT_COS_HOST || '').trim();
   if (!host) {
@@ -219,13 +253,28 @@ export function buildUploadPlan({ tag, distDir, scriptsDir, objectPrefix = DEFAU
   if (!releaseFiles.includes('checksums.txt')) {
     throw new Error(`Missing checksums.txt in ${resolvedDist}`);
   }
-  if (!releaseFiles.some((name) => /^pinepix_.*\.(?:tar\.gz|zip)$/.test(name))) {
-    throw new Error(`No pinepix release archives found in ${resolvedDist}`);
+  const requiredArchives = expectedArchiveNames(cleanTag);
+  const missingArchives = requiredArchives.filter((name) => !releaseFiles.includes(name));
+  if (missingArchives.length > 0) {
+    throw new Error(`Missing required release archive(s) in ${resolvedDist}: ${missingArchives.join(', ')}`);
   }
+
+  const checksumsBody = readFileSync(join(resolvedDist, 'checksums.txt'), 'utf8');
+  const checksumMap = parseChecksumsFile(checksumsBody);
 
   const objects = [];
   for (const name of releaseFiles) {
     const body = readFileSync(join(resolvedDist, name));
+    const actualSha = sha256Hex(body);
+    if (/^pinepix_.*\.(?:tar\.gz|zip)$/.test(name)) {
+      const expectedSha = checksumMap.get(name);
+      if (!expectedSha) {
+        throw new Error(`Missing SHA-256 entry for ${name} in checksums.txt`);
+      }
+      if (actualSha !== expectedSha) {
+        throw new Error(`SHA-256 mismatch for ${name} (expected ${expectedSha}, got ${actualSha})`);
+      }
+    }
     const contentType = name.endsWith('.txt')
       ? 'text/plain; charset=utf-8'
       : name.endsWith('.zip')
@@ -234,7 +283,7 @@ export function buildUploadPlan({ tag, distDir, scriptsDir, objectPrefix = DEFAU
     objects.push({
       key: `${prefix}/releases/${cleanTag}/${name}`,
       body,
-      sha256: sha256Hex(body),
+      sha256: actualSha,
       contentType,
       cacheControl: 'public, max-age=31536000, immutable',
       mutable: false,
@@ -462,12 +511,20 @@ export async function publishCliRelease({
   return { uploaded: ordered.length, purgedUrls: mutableUrls };
 }
 
-function parseArgs(argv) {
+function requireOptionValue(argv, index, flag) {
+  const next = argv[index + 1];
+  if (index + 1 >= argv.length || !next || next.startsWith('--')) {
+    throw new Error(`Option ${flag} requires a value`);
+  }
+  return next;
+}
+
+export function parseArgs(argv, env = process.env) {
   const opts = {
-    tag: process.env.GITHUB_REF_NAME || '',
+    tag: env.GITHUB_REF_NAME || '',
     distDir: 'dist',
     scriptsDir: 'scripts',
-    cosHost: process.env.TENCENT_COS_HOST || '',
+    cosHost: env.TENCENT_COS_HOST || '',
     dryRun: false,
     skipPurge: false,
     skipVerify: false,
@@ -476,16 +533,20 @@ function parseArgs(argv) {
     const arg = argv[i];
     switch (arg) {
       case '--tag':
-        opts.tag = argv[++i];
+        opts.tag = requireOptionValue(argv, i, arg);
+        i++;
         break;
       case '--dist':
-        opts.distDir = argv[++i];
+        opts.distDir = requireOptionValue(argv, i, arg);
+        i++;
         break;
       case '--scripts':
-        opts.scriptsDir = argv[++i];
+        opts.scriptsDir = requireOptionValue(argv, i, arg);
+        i++;
         break;
       case '--cos-host':
-        opts.cosHost = argv[++i];
+        opts.cosHost = requireOptionValue(argv, i, arg);
+        i++;
         break;
       case '--dry-run':
         opts.dryRun = true;

@@ -77,3 +77,60 @@ func TestCheckRunsOncePerIntervalAndSurvivesFailures(t *testing.T) {
 	c.Current, c.StatePath = "0.3.1", filepath.Join(blocker, "update-check.json")
 	check("unwritable state", Result{}, 2)
 }
+
+func TestCheckerCheckReleasesLockDuringHTTPFetch(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		_, _ = w.Write([]byte("v0.4.0\n"))
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	c := &Checker{
+		Current:   "0.3.1",
+		URL:       srv.URL,
+		StatePath: filepath.Join(t.TempDir(), "update-check.json"),
+		Now:       func() time.Time { return now },
+	}
+
+	resCh := make(chan Result, 1)
+	go func() {
+		resCh <- c.Check(context.Background())
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for HTTP fetch to start")
+	}
+
+	// While Check is blocked in network I/O, concurrent lock callers must not block.
+	done := make(chan string, 1)
+	go func() {
+		c.ObserveLatest("0.5.0")
+		done <- c.ObservedNewer()
+	}()
+
+	select {
+	case got := <-done:
+		if got != "0.5.0" {
+			t.Fatalf("ObservedNewer = %q, want 0.5.0", got)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("ObserveLatest/ObservedNewer blocked while Check was doing HTTP I/O")
+	}
+
+	close(release)
+	select {
+	case res := <-resCh:
+		if res != (Result{Latest: "0.5.0", Fresh: true}) {
+			t.Fatalf("Check result = %+v, want {Latest:0.5.0 Fresh:true}", res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for Check to finish")
+	}
+}

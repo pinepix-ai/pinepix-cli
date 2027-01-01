@@ -119,11 +119,15 @@ sha256_file() {
 }
 
 detect_host_marker() {
+  local codebuddy_host=""
+  if [ -n "${CODEBUDDY_HOST:-}" ]; then
+    codebuddy_host="$(printf '%s' "${CODEBUDDY_HOST}" | tr '[:upper:]' '[:lower:]')"
+  fi
   if [ -n "${CODEX_THREAD_ID:-}" ] || [ -n "${CODEX_SANDBOX:-}" ]; then
     echo "codex"
   elif [ -n "${CLAUDECODE:-}" ] || [ -n "${CLAUDE_CODE_ENTRYPOINT:-}" ]; then
     echo "claude_code"
-  elif [ "${CODEBUDDY_HOST:-}" = "workbuddy-desktop" ] || [ -n "${WORKBUDDY_HOME:-}" ]; then
+  elif [ "$codebuddy_host" = "workbuddy-desktop" ] || [ -n "${WORKBUDDY_HOME:-}" ]; then
     echo "workbuddy"
   elif [ -n "${CURSOR_AGENT:-}" ] || [ -n "${CURSOR_TRACE_ID:-}" ]; then
     echo "cursor"
@@ -171,6 +175,14 @@ OS="$(detect_os)"
 ARCH="$(detect_arch)"
 HOST_MARKER="$(detect_host_marker)"
 TAG="$(resolve_version)"
+case "$TAG" in
+  v*) ;;
+  *) TAG="v${TAG}" ;;
+esac
+if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9._-]+)?$ ]]; then
+  echo "Invalid release tag: '${TAG}' (expected vX.Y.Z)." >&2
+  exit 2
+fi
 CLEAN_VER="${TAG#v}"
 
 if [ -z "$BASE_URL" ]; then
@@ -186,35 +198,64 @@ ARCHIVE_NAME="pinepix_${CLEAN_VER}_${OS}_${ARCH}.tar.gz"
 ARCHIVE_URL="${BASE_URL}/${ARCHIVE_NAME}"
 CHECKSUMS_URL="${BASE_URL}/checksums.txt"
 
-LOCK_DIR="${TMPDIR:-/tmp}/pinepix-cli-install.lock"
+LOCK_UID="$(id -u)"
+LOCK_DIR="${TMPDIR:-/tmp}/pinepix-cli-install-${LOCK_UID}.lock"
+LOCK_PID_FILE="${LOCK_DIR}/pid"
 LOCK_ACQUIRED=0
 WORK_DIR=""
-BACKUP_BIN=""
+STAGED_BIN=""
 
 cleanup() {
+  if [ -n "$STAGED_BIN" ] && [ -f "$STAGED_BIN" ]; then
+    rm -f "$STAGED_BIN" 2>/dev/null || true
+  fi
   if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
   fi
   if [ "$LOCK_ACQUIRED" -eq 1 ]; then
+    rm -f "$LOCK_PID_FILE" 2>/dev/null || true
     rmdir "$LOCK_DIR" 2>/dev/null || true
   fi
 }
 
-rollback() {
-  if [ -n "$BACKUP_BIN" ] && [ -f "$BACKUP_BIN" ]; then
-    mv -f "$BACKUP_BIN" "${INSTALL_DIR}/pinepix" || true
-    echo "Rolled back to previous pinepix binary." >&2
-  fi
-}
-
-trap 'rollback; cleanup' ERR
 trap 'cleanup' EXIT
 
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+acquire_lock() {
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    printf '%s\n' "$$" > "$LOCK_PID_FILE"
+    LOCK_ACQUIRED=1
+    return 0
+  fi
+
+  local stale=0
+  if [ -f "$LOCK_PID_FILE" ]; then
+    local old_pid=""
+    old_pid="$(tr -d '[:space:]' < "$LOCK_PID_FILE" 2>/dev/null || true)"
+    if [[ "$old_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$old_pid" 2>/dev/null; then
+      stale=1
+    fi
+  else
+    sleep 1
+    if [ -d "$LOCK_DIR" ] && [ ! -f "$LOCK_PID_FILE" ]; then
+      stale=1
+    fi
+  fi
+
+  if [ "$stale" -eq 1 ]; then
+    rm -f "$LOCK_PID_FILE" 2>/dev/null || true
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      printf '%s\n' "$$" > "$LOCK_PID_FILE"
+      LOCK_ACQUIRED=1
+      return 0
+    fi
+  fi
+
   echo "Another pinepix installation appears to be running (lock: ${LOCK_DIR})." >&2
   exit 1
-fi
-LOCK_ACQUIRED=1
+}
+
+acquire_lock
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pinepix-install.XXXXXX")"
 
@@ -242,17 +283,14 @@ if [ ! -f "${WORK_DIR}/pinepix" ]; then
   echo "Archive did not contain expected pinepix binary." >&2
   exit 1
 fi
-chmod 0755 "${WORK_DIR}/pinepix"
 
 mkdir -p "$INSTALL_DIR"
-if [ -f "${INSTALL_DIR}/pinepix" ]; then
-  BACKUP_BIN="${WORK_DIR}/pinepix.backup"
-  cp -p "${INSTALL_DIR}/pinepix" "$BACKUP_BIN"
-fi
-
-mv -f "${WORK_DIR}/pinepix" "${INSTALL_DIR}/pinepix"
-"${INSTALL_DIR}/pinepix" version --output json >/dev/null
-BACKUP_BIN=""
+STAGED_BIN="$(mktemp "${INSTALL_DIR}/.pinepix-install.XXXXXX")"
+cp "${WORK_DIR}/pinepix" "$STAGED_BIN"
+chmod 0755 "$STAGED_BIN"
+PINEPIX_NO_UPDATE_CHECK=1 "$STAGED_BIN" version --output json >/dev/null
+mv -f "$STAGED_BIN" "${INSTALL_DIR}/pinepix"
+STAGED_BIN=""
 
 link_skill() {
   local src_dir="$1"

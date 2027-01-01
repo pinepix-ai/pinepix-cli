@@ -379,3 +379,289 @@ func TestCheckerObserveCheckNowAndMarkInstalled(t *testing.T) {
 		t.Fatalf("expected empty Check after MarkInstalled, got %+v", got)
 	}
 }
+
+func TestArchiveExtractTotalSizeLimitAndRootBinaryRule(t *testing.T) {
+	t.Run("tar.gz rejects archive exceeding total extracted byte budget", func(t *testing.T) {
+		raw := buildTarGzArchive(t, map[string][]byte{
+			"skills/pinepix/a.txt": bytes.Repeat([]byte("a"), 600),
+			"skills/pinepix/b.txt": bytes.Repeat([]byte("b"), 600),
+		})
+		archivePath := filepath.Join(t.TempDir(), "release.tar.gz")
+		if err := os.WriteFile(archivePath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := extractTarGzWithLimit(archivePath, t.TempDir(), 1024)
+		if err == nil || !strings.Contains(err.Error(), "total size limit") {
+			t.Fatalf("expected total size limit error, got %v", err)
+		}
+	})
+
+	t.Run("zip rejects archive exceeding total extracted byte budget", func(t *testing.T) {
+		raw := buildZipArchive(t, map[string][]byte{
+			"skills/pinepix/a.txt": bytes.Repeat([]byte("a"), 600),
+			"skills/pinepix/b.txt": bytes.Repeat([]byte("b"), 600),
+		})
+		archivePath := filepath.Join(t.TempDir(), "release.zip")
+		if err := os.WriteFile(archivePath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := extractZipWithLimit(archivePath, t.TempDir(), 1024)
+		if err == nil || !strings.Contains(err.Error(), "total size limit") {
+			t.Fatalf("expected total size limit error, got %v", err)
+		}
+	})
+
+	t.Run("only root binary gets elevated single-file limit", func(t *testing.T) {
+		dest := t.TempDir()
+		if !isRootBinary(dest, filepath.Join(dest, "pinepix")) {
+			t.Fatal("expected root pinepix to be recognized as root binary")
+		}
+		if !isRootBinary(dest, filepath.Join(dest, "pinepix.exe")) {
+			t.Fatal("expected root pinepix.exe to be recognized as root binary")
+		}
+		if isRootBinary(dest, filepath.Join(dest, "skills", "pinepix", "pinepix")) {
+			t.Fatal("nested file named pinepix must not receive elevated binary limit")
+		}
+		if isRootBinary(dest, filepath.Join(dest, "sub", "pinepix.exe")) {
+			t.Fatal("nested file named pinepix.exe must not receive elevated binary limit")
+		}
+	})
+}
+
+func TestSanitizeArchivePathRejectsVolumeAbsAndColon(t *testing.T) {
+	dest := t.TempDir()
+	badPaths := []string{
+		`C:\Windows\System32\evil.dll`,
+		`C:evil.txt`,
+		`D:/foo/bar`,
+		`skills/pinepix/file:stream`,
+		`/etc/passwd`,
+		`\Windows\win.ini`,
+		`../escape.txt`,
+		`skills/../../escape.txt`,
+		"pinepix\x00.txt",
+	}
+	for _, raw := range badPaths {
+		if got, err := sanitizeArchivePath(dest, raw); err == nil {
+			t.Errorf("sanitizeArchivePath(%q) unexpectedly succeeded with %q", raw, got)
+		}
+	}
+
+	goodPaths := []string{
+		"pinepix",
+		"./pinepix",
+		"skills/pinepix/SKILL.md",
+	}
+	for _, raw := range goodPaths {
+		got, err := sanitizeArchivePath(dest, raw)
+		if err != nil || got == "" {
+			t.Errorf("sanitizeArchivePath(%q) failed: got=%q err=%v", raw, got, err)
+		}
+	}
+}
+
+func TestResolvePlanRejectsNonHTTPSNonLoopbackSources(t *testing.T) {
+	u := &Upgrader{
+		Current:      "0.6.2",
+		TargetBinary: filepath.Join(t.TempDir(), "pinepix"),
+	}
+
+	cases := []struct {
+		name     string
+		upgrader *Upgrader
+		opts     UpgradeOptions
+	}{
+		{
+			name:     "http CDN base URL",
+			upgrader: u,
+			opts:     UpgradeOptions{Version: "0.7.0", CDNBaseURL: "http://cdn.example.com/cli"},
+		},
+		{
+			name:     "http base URL",
+			upgrader: u,
+			opts:     UpgradeOptions{Version: "0.7.0", BaseURL: "http://files.example.com/releases/v0.7.0"},
+		},
+		{
+			name:     "file scheme base URL",
+			upgrader: u,
+			opts:     UpgradeOptions{Version: "0.7.0", BaseURL: "file:///tmp/release"},
+		},
+		{
+			name: "http GitHub download URL",
+			upgrader: &Upgrader{
+				Current:      "0.6.2",
+				GitHubDLURL:  "http://github.example.com",
+				TargetBinary: filepath.Join(t.TempDir(), "pinepix"),
+			},
+			opts: UpgradeOptions{Version: "0.7.0", Source: SourceGitHub},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.upgrader.ResolvePlan(context.Background(), tc.opts); !errors.Is(err, ErrInvalidOption) {
+				t.Fatalf("expected ErrInvalidOption, got %v", err)
+			}
+		})
+	}
+
+	// Loopback HTTP and remote HTTPS remain allowed.
+	for _, allowed := range []string{
+		"http://127.0.0.1:8080/cli",
+		"http://localhost:8080/cli",
+		"http://[::1]:8080/cli",
+		"https://statics.pinepixai.com/cli",
+	} {
+		if err := validateDownloadURL(allowed, "test"); err != nil {
+			t.Errorf("validateDownloadURL(%q) unexpectedly failed: %v", allowed, err)
+		}
+	}
+}
+
+func TestReplaceDirCopyRollbackAndPermissions(t *testing.T) {
+	t.Run("failure during second rename rolls back original directory", func(t *testing.T) {
+		root := t.TempDir()
+		srcDir := filepath.Join(root, "src")
+		dstDir := filepath.Join(root, "dst", "pinepix")
+		if err := os.MkdirAll(srcDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("new-skill"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dstDir, "SKILL.md"), []byte("old-skill"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		calls := 0
+		err := replaceDirCopyWithRename(srcDir, dstDir, func(oldpath, newpath string) error {
+			calls++
+			if calls == 1 {
+				// Allow backing up dstDir -> bakDir.
+				return os.Rename(oldpath, newpath)
+			}
+			// Fail moving staged tmpDir -> dstDir.
+			return errors.New("simulated rename failure")
+		})
+		if err == nil || !strings.Contains(err.Error(), "simulated rename failure") {
+			t.Fatalf("expected simulated rename failure, got %v", err)
+		}
+
+		got, readErr := os.ReadFile(filepath.Join(dstDir, "SKILL.md"))
+		if readErr != nil || string(got) != "old-skill" {
+			t.Fatalf("original skill directory must be restored on failure: got=%q err=%v", string(got), readErr)
+		}
+		entries, err := os.ReadDir(filepath.Dir(dstDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "pinepix" {
+			t.Fatalf("expected no leftover temp/bak dirs after rollback, got %v", entries)
+		}
+	})
+
+	t.Run("successful replace sets 0755 permissions and cleans backup", func(t *testing.T) {
+		root := t.TempDir()
+		srcDir := filepath.Join(root, "src")
+		dstDir := filepath.Join(root, "dst", "pinepix")
+		if err := os.MkdirAll(srcDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dstDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(srcDir, "SKILL.md"), []byte("v2"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dstDir, "SKILL.md"), []byte("v1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := replaceDirCopy(srcDir, dstDir); err != nil {
+			t.Fatalf("replaceDirCopy failed: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dstDir, "SKILL.md"))
+		if err != nil || string(got) != "v2" {
+			t.Fatalf("expected v2 content, got %q err=%v", string(got), err)
+		}
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(dstDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if perm := info.Mode().Perm(); perm != 0o755 {
+				t.Fatalf("expected dstDir mode 0755, got %#o", perm)
+			}
+		}
+	})
+}
+
+func TestInstallBinaryWindowsStagingAndStaleCleanup(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "new.exe")
+	dst := filepath.Join(dir, "pinepix.exe")
+	if err := os.WriteFile(src, []byte("new-win-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("old-win-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleLegacy := dst + ".old"
+	staleRand := dst + ".old.99999.deadbeef"
+	if err := os.WriteFile(staleLegacy, []byte("stale1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staleRand, []byte("stale2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stagedPath string
+	u := &Upgrader{
+		VerifyBinary: func(_ context.Context, binPath string) error {
+			stagedPath = binPath
+			return nil
+		},
+	}
+	if err := u.installBinaryForOS(context.Background(), src, dst, "windows"); err != nil {
+		t.Fatalf("installBinaryForOS windows: %v", err)
+	}
+	if !strings.HasSuffix(stagedPath, ".exe") {
+		t.Fatalf("expected staged Windows binary to have .exe suffix, got %q", stagedPath)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "new-win-bin" {
+		t.Fatalf("expected replaced binary, got %q err=%v", string(got), err)
+	}
+	for _, stale := range []string{staleLegacy, staleRand} {
+		if _, err := os.Stat(stale); !os.IsNotExist(err) {
+			t.Fatalf("expected stale backup %s to be cleaned up, stat err=%v", stale, err)
+		}
+	}
+}
+
+func TestResolveSkillTargetParentsReusesAuthHostDetectionCaseInsensitive(t *testing.T) {
+	home := t.TempDir()
+	u := &Upgrader{
+		Getenv: func(k string) string {
+			if k == "CODEBUDDY_HOST" {
+				return "WorkBuddy-Desktop"
+			}
+			return ""
+		},
+	}
+	parents := u.resolveSkillTargetParents(home)
+	want := filepath.Join(home, ".workbuddy", "skills")
+	found := false
+	for _, p := range parents {
+		if p == want {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected %q in resolved skill target parents %v", want, parents)
+	}
+}
