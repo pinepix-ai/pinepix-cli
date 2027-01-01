@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -332,4 +335,103 @@ func TestStageSourceRemoteURLSuccessAndInvalidURL(t *testing.T) {
 	if string(uploaded) != "\x89PNG\r\n\x1a\nremote-ok" {
 		t.Fatalf("uploaded remote bytes mismatch: %q", uploaded)
 	}
+}
+
+func TestSanitizeURLAndErrorRedaction(t *testing.T) {
+	if got := sanitizeURL("https://user:topsecret@cos.example.test/bucket/clip.mp4?q-signature=sig123&X-Amz-Credential=cred#frag"); got != "https://cos.example.test/bucket/clip.mp4" {
+		t.Fatalf("sanitizeURL mismatch: got %q", got)
+	}
+	if got := sanitizeURL("https://user:pass@bad host/path?sig=leak#f"); strings.Contains(got, "sig=leak") || strings.Contains(got, "user:pass") {
+		t.Fatalf("malformed URL must still strip query and userinfo, got %q", got)
+	}
+
+	nested := &url.Error{
+		Op:  "Get",
+		URL: "https://u:p@cdn.example.test/file.png?token=secret-token",
+		Err: &url.Error{
+			Op:  "redirect",
+			URL: "https://a:b@other.example.test/next.png?X-Amz-Signature=sig-inner",
+			Err: errors.New("connection reset"),
+		},
+	}
+	safe := sanitizeNetError(nested)
+	msg := safe.Error()
+	for _, secret := range []string{"secret-token", "sig-inner", "u:p@", "a:b@"} {
+		if strings.Contains(msg, secret) {
+			t.Fatalf("sanitizeNetError leaked %q in %q", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "https://cdn.example.test/file.png") || !strings.Contains(msg, "https://other.example.test/next.png") {
+		t.Fatalf("sanitizeNetError should retain scheme://host/path, got %q", msg)
+	}
+
+	// Verify fetchURLToTempFile, uploadPresigned, and DownloadToFile never leak query signatures or userinfo.
+	closedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	closedURL := closedSrv.URL
+	closedSrv.Close()
+
+	statusSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/open/assets/stage":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "OK",
+				"data": map[string]any{
+					"storageKey": "staging/redacted.png",
+					"uploadUrl":  closedURL + "/bucket/put.png?q-signature=upload-secret&X-Amz-Credential=cred-up",
+					"method":     "PUT",
+				},
+			})
+		case "/denied.png":
+			w.WriteHeader(http.StatusForbidden)
+		case "/empty.png":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer statusSrv.Close()
+
+	c := NewClient(statusSrv.URL)
+	checkRedacted := func(name string, err error, secrets ...string) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: expected error", name)
+		}
+		ce := exitcode.AsCoded(err)
+		full := ce.Error()
+		if cause := errors.Unwrap(ce); cause != nil {
+			full += " | " + cause.Error()
+		}
+		for _, s := range secrets {
+			if strings.Contains(full, s) {
+				t.Fatalf("%s leaked %q in %q", name, s, full)
+			}
+		}
+	}
+
+	// 1. fetchURLToTempFile HTTP error & empty body & transport error
+	_, _, err := c.StageSource(context.Background(), statusSrv.URL+"/denied.png?q-signature=fetch-http-secret", false)
+	checkRedacted("fetch HTTP error", err, "fetch-http-secret")
+
+	_, _, err = c.StageSource(context.Background(), statusSrv.URL+"/empty.png?q-signature=fetch-empty-secret", false)
+	checkRedacted("fetch empty body", err, "fetch-empty-secret")
+
+	_, _, err = c.StageSource(context.Background(), closedURL+"/img.png?q-signature=fetch-net-secret", false)
+	checkRedacted("fetch transport error", err, "fetch-net-secret")
+
+	// 2. uploadPresigned transport error
+	dir := t.TempDir()
+	png := filepath.Join(dir, "sample.png")
+	if err := os.WriteFile(png, []byte("\x89PNG\r\n\x1a\nbytes"), 0o644); err != nil {
+		t.Fatalf("write png: %v", err)
+	}
+	_, _, err = c.StageSource(context.Background(), png, false)
+	checkRedacted("uploadPresigned transport error", err, "upload-secret", "cred-up")
+
+	// 3. DownloadToFile HTTP error & transport error
+	_, err = c.DownloadToFile(context.Background(), statusSrv.URL+"/denied.png?q-signature=dl-http-secret", filepath.Join(dir, "out1.png"), false)
+	checkRedacted("DownloadToFile HTTP error", err, "dl-http-secret")
+
+	_, err = c.DownloadToFile(context.Background(), closedURL+"/file.mp4?q-signature=dl-net-secret", filepath.Join(dir, "out2.mp4"), false)
+	checkRedacted("DownloadToFile transport error", err, "dl-net-secret")
 }
