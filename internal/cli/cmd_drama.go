@@ -387,7 +387,33 @@ func (a *App) newDramaCmd() *cobra.Command {
 			pushed := make([]map[string]any, 0)
 			skipped := make([]map[string]any, 0)
 			var lastReqID string
+			var baseVersion any
 			var latestProjectVersion any
+
+			type pushedDramaSnapshot struct {
+				path           string
+				payload        map[string]any
+				writtenVersion any
+			}
+			pushedSnapshots := make([]pushedDramaSnapshot, 0)
+			defer func() {
+				if latestProjectVersion == nil {
+					return
+				}
+				for _, snap := range pushedSnapshots {
+					if sameDramaVersion(snap.writtenVersion, latestProjectVersion) {
+						continue
+					}
+					snap.payload["version"] = latestProjectVersion
+					_ = writeJSONAtomic(snap.path, snap.payload)
+				}
+			}()
+			resolvePushVersion := func(localVer any) any {
+				if latestProjectVersion != nil && baseVersion != nil && sameDramaVersion(localVer, baseVersion) {
+					return latestProjectVersion
+				}
+				return localVer
+			}
 
 			// 1. Push cast/bible.json if present with non-null bible and version
 			biblePath := filepath.Join(workspace, "cast", "bible.json")
@@ -401,7 +427,8 @@ func (a *App) newDramaCmd() *cobra.Command {
 						"reason":   "missing required version or bible field (run `pinepix drama diff <projectId> --pull` first)",
 					})
 				} else {
-					reqVer := localBible["version"]
+					localVer := localBible["version"]
+					reqVer := resolvePushVersion(localVer)
 					body := map[string]any{
 						"version": reqVer,
 						"bible":   localBible["bible"],
@@ -418,13 +445,18 @@ func (a *App) newDramaCmd() *cobra.Command {
 						if meta != nil && meta.RequestID != "" {
 							lastReqID = meta.RequestID
 						}
+						if baseVersion == nil {
+							baseVersion = localVer
+						}
 						nextVer := nextDramaProjectVersion(reqVer, updated["version"])
 						latestProjectVersion = nextVer
-						_, _ = writeJSONWithArchive(biblePath, map[string]any{
+						snap := map[string]any{
 							"projectId": projectID,
 							"version":   nextVer,
 							"bible":     updated["bible"],
-						})
+						}
+						_, _ = writeJSONWithArchive(biblePath, snap)
+						pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: biblePath, payload: snap, writtenVersion: nextVer})
 						pushed = append(pushed, map[string]any{"artifact": "bible", "path": biblePath, "newVersion": nextVer})
 					}
 				}
@@ -449,10 +481,8 @@ func (a *App) newDramaCmd() *cobra.Command {
 					})
 					continue
 				}
-				reqVer := localScript["version"]
-				if latestProjectVersion != nil {
-					reqVer = latestProjectVersion
-				}
+				localVer := localScript["version"]
+				reqVer := resolvePushVersion(localVer)
 				body := map[string]any{
 					"version": reqVer,
 					"script":  localScript["script"],
@@ -470,14 +500,19 @@ func (a *App) newDramaCmd() *cobra.Command {
 					if meta != nil && meta.RequestID != "" {
 						lastReqID = meta.RequestID
 					}
+					if baseVersion == nil {
+						baseVersion = localVer
+					}
 					nextVer := nextDramaProjectVersion(reqVer, updated["version"])
 					latestProjectVersion = nextVer
-					_, _ = writeJSONWithArchive(sp, map[string]any{
+					snap := map[string]any{
 						"projectId":     projectID,
 						"episodeNumber": epNum,
 						"version":       nextVer,
 						"script":        updated["script"],
-					})
+					}
+					_, _ = writeJSONWithArchive(sp, snap)
+					pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: sp, payload: snap, writtenVersion: nextVer})
 					pushed = append(pushed, map[string]any{"artifact": "script", "episodeNumber": epNum, "path": sp, "newVersion": nextVer})
 				}
 			}
@@ -501,10 +536,8 @@ func (a *App) newDramaCmd() *cobra.Command {
 					})
 					continue
 				}
-				reqVer := localBoard["version"]
-				if latestProjectVersion != nil {
-					reqVer = latestProjectVersion
-				}
+				localVer := localBoard["version"]
+				reqVer := resolvePushVersion(localVer)
 				body := map[string]any{
 					"version":    reqVer,
 					"storyboard": localBoard["storyboard"],
@@ -522,14 +555,19 @@ func (a *App) newDramaCmd() *cobra.Command {
 					if meta != nil && meta.RequestID != "" {
 						lastReqID = meta.RequestID
 					}
+					if baseVersion == nil {
+						baseVersion = localVer
+					}
 					nextVer := nextDramaProjectVersion(reqVer, updated["version"])
 					latestProjectVersion = nextVer
-					_, _ = writeJSONWithArchive(shp, map[string]any{
+					snap := map[string]any{
 						"projectId":     projectID,
 						"episodeNumber": epNum,
 						"version":       nextVer,
 						"storyboard":    updated["storyboard"],
-					})
+					}
+					_, _ = writeJSONWithArchive(shp, snap)
+					pushedSnapshots = append(pushedSnapshots, pushedDramaSnapshot{path: shp, payload: snap, writtenVersion: nextVer})
 					pushed = append(pushed, map[string]any{"artifact": "storyboard", "episodeNumber": epNum, "path": shp, "newVersion": nextVer})
 				}
 			}
@@ -1213,6 +1251,38 @@ func nextDramaProjectVersion(sentVersion, returnedVersion any) any {
 		return n + 1
 	}
 	return sentVersion
+}
+
+func sameDramaVersion(a, b any) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ia, oka := intFromJSONValue(a)
+	ib, okb := intFromJSONValue(b)
+	if oka && okb {
+		return ia == ib
+	}
+	return fmt.Sprint(a) == fmt.Sprint(b)
+}
+
+func writeJSONAtomic(targetPath string, value any) error {
+	dir := filepath.Dir(targetPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := targetPath + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, targetPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func normalizeSceneMultiViewSubject(subject string) (string, error) {

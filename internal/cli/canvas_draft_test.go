@@ -730,6 +730,55 @@ func TestDramaContinuityFieldsRoundTripAndImageSlots(t *testing.T) {
 		}
 	}
 
+	// 2b. After multi-file push, all local snapshots must carry the final project version (7),
+	// so an immediate `drama diff` reports inSync=true and a second `drama push` succeeds without 409.
+	for _, rel := range []string{
+		filepath.Join("cast", "bible.json"),
+		filepath.Join("story", "episode-01.json"),
+		filepath.Join("shots", "episode-01.json"),
+	} {
+		raw, err := os.ReadFile(filepath.Join(ws, rel))
+		if err != nil {
+			t.Fatalf("failed reading post-push snapshot %s: %v", rel, err)
+		}
+		var snap map[string]any
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			t.Fatalf("invalid post-push snapshot JSON %s: %v", rel, err)
+		}
+		if v, ok := intFromJSONValue(snap["version"]); !ok || v != 7 {
+			t.Fatalf("post-push snapshot %s must be synced to final project version 7, got %+v", rel, snap)
+		}
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"drama", "diff", "dr-898", "--dir", ws}); code != exitcode.OK {
+		t.Fatalf("post-push drama diff failed: code=%d stdout=%s", code, out.String())
+	}
+	postPushDiff := decodeEnvelope(t, out).Data.(map[string]any)
+	if postPushDiff["inSync"] != true {
+		t.Fatalf("expected inSync=true immediately after drama push, got %+v", postPushDiff)
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"drama", "push", "dr-898", "--dir", ws}); code != exitcode.OK {
+		t.Fatalf("second drama push failed: code=%d stdout=%s", code, out.String())
+	}
+	for _, rel := range []string{
+		filepath.Join("cast", "bible.json"),
+		filepath.Join("story", "episode-01.json"),
+		filepath.Join("shots", "episode-01.json"),
+	} {
+		raw, err := os.ReadFile(filepath.Join(ws, rel))
+		if err != nil {
+			t.Fatalf("failed reading second-push snapshot %s: %v", rel, err)
+		}
+		var snap map[string]any
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			t.Fatalf("invalid second-push snapshot JSON %s: %v", rel, err)
+		}
+		if v, ok := intFromJSONValue(snap["version"]); !ok || v != 10 {
+			t.Fatalf("second-push snapshot %s must be synced to final project version 10, got %+v", rel, snap)
+		}
+	}
+
 	// 3. Legacy server without #898/#899 fields succeeds cleanly and omits continuitySummary.
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{"drama", "diff", "dr-legacy", "--dir", t.TempDir()}); code != exitcode.OK {
@@ -1207,5 +1256,100 @@ func TestCanvasDraftPreflightLimitsExistingPlusNew(t *testing.T) {
 	}
 	if patchCalls.Load() != 1 {
 		t.Fatalf("expected 1 PATCH for valid within-limit draft, got %d", patchCalls.Load())
+	}
+}
+
+func TestDramaPushPreservesStaleFileOptimisticLock(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		projectVersion  = 10
+		sentScriptVer   int
+		scriptPutCalled bool
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/drama/projects/dr-lock/bible":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if got, _ := intFromJSONValue(body["version"]); got != projectVersion {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "DRAMA_VERSION_CONFLICT", "message": "version mismatch"})
+				return
+			}
+			projectVersion++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code":    "OK",
+				"traceId": "tr-lock-1",
+				"data":    map[string]any{"id": "dr-lock", "version": projectVersion, "bible": body["bible"]},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/drama/projects/dr-lock/episodes/1/script":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			scriptPutCalled = true
+			sentScriptVer, _ = intFromJSONValue(body["version"])
+			if sentScriptVer != projectVersion {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "DRAMA_VERSION_CONFLICT", "message": "stale script version"})
+				return
+			}
+			projectVersion++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code":    "OK",
+				"traceId": "tr-lock-2",
+				"data":    map[string]any{"id": "ep-1", "projectId": "dr-lock", "number": 1, "script": body["script"]},
+			})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, credStore, clk := newTestApp(t, srv.URL)
+	_ = credStore.Set(config.DefaultProfileName, &auth.Credentials{
+		AuthType:    auth.AuthTypeOAuth,
+		AccessToken: "tok",
+		ExpiresAt:   clk.Now().Add(time.Hour),
+	})
+
+	ws := t.TempDir()
+	if err := writeJSONAtomic(filepath.Join(ws, "cast", "bible.json"), map[string]any{
+		"projectId": "dr-lock",
+		"version":   10,
+		"bible":     map[string]any{"title": "Fresh Bible"},
+	}); err != nil {
+		t.Fatalf("write bible: %v", err)
+	}
+	if err := writeJSONAtomic(filepath.Join(ws, "story", "episode-01.json"), map[string]any{
+		"projectId":     "dr-lock",
+		"episodeNumber": 1,
+		"version":       2,
+		"script":        map[string]any{"title": "Stale Script"},
+	}); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	out.Reset()
+	code := app.Execute(context.Background(), []string{"drama", "push", "dr-lock", "--dir", ws})
+	if code == exitcode.OK {
+		t.Fatalf("expected stale script snapshot to trigger 409 conflict instead of silently overwriting, stdout=%s", out.String())
+	}
+	if !scriptPutCalled || sentScriptVer != 2 {
+		t.Fatalf("stale script must send its own version 2 (not bumped 11), called=%v sentVer=%d", scriptPutCalled, sentScriptVer)
+	}
+	// Already-pushed bible.json must keep its updated version 11.
+	rawBible, err := os.ReadFile(filepath.Join(ws, "cast", "bible.json"))
+	if err != nil {
+		t.Fatalf("read bible: %v", err)
+	}
+	var bibleSnap map[string]any
+	if err := json.Unmarshal(rawBible, &bibleSnap); err != nil {
+		t.Fatalf("unmarshal bible: %v", err)
+	}
+	if v, ok := intFromJSONValue(bibleSnap["version"]); !ok || v != 11 {
+		t.Fatalf("pushed bible snapshot should retain updated version 11, got %+v", bibleSnap)
 	}
 }

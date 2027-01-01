@@ -233,9 +233,14 @@ func (a *App) readCanvasDraftInput(inputPath string) (*canvasDraftInput, error) 
 			return nil, exitcode.Wrap(exitcode.InvalidArgs, "INPUT_READ_ERROR", "failed reading --input from stdin", err)
 		}
 	} else {
-		raw, err = os.ReadFile(p)
+		f, openErr := os.Open(p)
+		if openErr != nil {
+			return nil, exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", fmt.Sprintf("cannot read draft input file %q", p), openErr)
+		}
+		defer func() { _ = f.Close() }()
+		raw, err = io.ReadAll(io.LimitReader(f, maxCanvasDraftInputBytes+1))
 		if err != nil {
-			return nil, exitcode.Wrap(exitcode.InvalidArgs, "FILE_NOT_FOUND", fmt.Sprintf("cannot read draft input file %q", p), err)
+			return nil, exitcode.Wrap(exitcode.InvalidArgs, "INPUT_READ_ERROR", fmt.Sprintf("cannot read draft input file %q", p), err)
 		}
 	}
 	if len(raw) > maxCanvasDraftInputBytes {
@@ -378,6 +383,7 @@ func validateAndNormalizeDraftNode(node *canvasDraftNode, fieldPath string, seen
 		if node.Text == "" {
 			node.Text = node.Prompt
 		}
+		node.Prompt = ""
 		if node.Text == "" {
 			return exitcode.InvalidArg(fieldPath + ".prompt (or text) is required for text nodes")
 		}
@@ -476,12 +482,20 @@ func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKe
 	orderedGroups := make([]canvasDraftGroupMapping, 0, len(foundGroupsByClient))
 	seenGroups := make(map[string]struct{}, len(foundGroupsByClient))
 	missingClientIDs := make([]string, 0)
+	seenMissing := make(map[string]struct{})
+	appendMissing := func(clientID string) {
+		if _, dup := seenMissing[clientID]; dup {
+			return
+		}
+		seenMissing[clientID] = struct{}{}
+		missingClientIDs = append(missingClientIDs, clientID)
+	}
 	for _, g := range draft.Groups {
 		if gid, ok := foundGroupsByClient[g.ClientID]; ok {
 			orderedGroups = append(orderedGroups, canvasDraftGroupMapping{ClientID: g.ClientID, GroupID: gid})
 			seenGroups[g.ClientID] = struct{}{}
 		} else {
-			missingClientIDs = append(missingClientIDs, g.ClientID)
+			appendMissing(g.ClientID)
 		}
 	}
 	for _, eg := range extraGroups {
@@ -498,7 +512,7 @@ func findExistingCanvasDraft(doc map[string]any, draft *canvasDraftInput, idemKe
 			orderedNodes = append(orderedNodes, canvasDraftNodeMapping{ClientID: clientID, NodeID: nid})
 			seenNodes[clientID] = struct{}{}
 		} else {
-			missingClientIDs = append(missingClientIDs, clientID)
+			appendMissing(clientID)
 		}
 	}
 	for _, g := range draft.Groups {
