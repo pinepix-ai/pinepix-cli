@@ -934,6 +934,21 @@ var registry = map[string]CommandSchema{
 		},
 		Example: "pinepix canvas sync 123456 --mode pull --file ./canvas.json --output json",
 	},
+	"canvas draft": {
+		Command:     "canvas draft",
+		Summary:     "Declaratively lay out storyboard draft groups and video/image/text nodes on a FlowCanvas at zero credits with automatic non-overlapping layout, idempotency, and optimistic-lock CAS retry.",
+		Endpoint:    "GET/PATCH /v1/canvas-projects/{id}",
+		Mutates:     true,
+		Billable:    false,
+		SupportsDry: true,
+		ExitCodes:   []int{0, 1, 2, 11, 13},
+		Params: []ParamSchema{
+			{Name: "projectId", Type: "string", Required: true, Description: "Target FlowCanvas project ID."},
+			{Name: "input", Type: "string", Required: true, Description: "Path to declarative draft JSON file ({groups[], nodes[]}), or '-' to read from stdin."},
+			{Name: "idempotency-key", Type: "string", Description: "Optional stable key stored as draftKey/draftHash metadata (derived deterministically from projectId + normalized input when omitted); repeating with the same input returns existing IDs with reused=true only before the canvas is saved in the web UI."},
+		},
+		Example: "pinepix canvas draft 123456 --input ./storyboard-draft.json --idempotency-key ep1-draft-v1 --output json",
+	},
 	"drama init": {
 		Command:     "drama init",
 		Summary:     "Scaffold a local Markdown/JSON source-of-truth workspace for a Pine Pix drama project.",

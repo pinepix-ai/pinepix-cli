@@ -47,8 +47,35 @@ pinepix job download 190000000000000888 --all --out-dir ./out/batch --output jso
 - **E-commerce PDP planning**: `pinepix pdp plan --product-id <prodId> --output json` (or `--product-name` + `--product-image`), followed by `pinepix pdp generate --plan-id <id> --resolution 2K --credit-ceiling <n> --output json`. If `--no-wait` or exit `20` returns an `AsyncAiTask` ID, resume with `pinepix ai-task watch <taskId> --output json`.
 - **Multi-step billing attribution**: pass `--task remake:2026-12-21/u-1` (or `PINEPIX_TASK`) on each mutating command, then `pinepix task billing remake:2026-12-21/u-1 --output json`. Add `--task-credit-budget <n>` (or `PINEPIX_TASK_CREDIT_BUDGET`) to cap the total credits of all jobs under that key.
 
-## FlowCanvas Bidirectional Sync & Team Space
+## FlowCanvas Zero-Credit Storyboard Drafts, Bidirectional Sync & Team Space
 
+- **Draft-First Human-in-the-Loop (`canvas draft`, 0 credits)**: lay out declarative storyboard groups and `video` / `image` / `text` draft cards onto a FlowCanvas without spending any generation credits, then hand the returned `canvas_url` to the user to review, tweak, and click generate on the web.
+  - Supports `--input <path>` or `--input -` (stdin, up to 4 MiB), optional `--idempotency-key <key>` (when omitted, derived deterministically from `projectId` + normalized input; any failure returns `error.details.idempotencyKey`, plus `outcomeUnknown: true` when a PATCH may have landed), automatic non-overlapping right-side grid layout, native `@图片N`/`@Image N` reference node & edge binding, `duration_seconds` in `1–30`, preflight checks against canvas limits (2000 nodes / 4000 edges / 500 unique asset refs, existing + new), and optimistic-lock CAS retry on concurrent edits.
+  - **Idempotency scope & conflict rules**: repeating the same key with the same input returns existing IDs (`reused: true`, zero writes) **only before the canvas is saved in the web FlowCanvas UI**—web saves strip `draftKey` / `draftClientId` / `draftHash` metadata, so re-running after a web save creates a new set of nodes. Reusing a key with different input exits `2` (`IDEMPOTENCY_KEY_REUSED`); if some previously created nodes were deleted on the canvas, reuse reports `.data.missing_client_ids`.
+  - **Node `title` visibility**: group `title` renders as the group label and `text` node `title` is prepended to the text body, whereas `video`/`image` node `data.title` is not currently rendered by the web FlowCanvas UI—put human-visible shot titles in group `title` or `text` cards when needed.
+  ```bash
+  pinepix canvas draft <projectId> --input - --idempotency-key ep1-draft-v1 --output json <<'EOF'
+  {
+    "groups": [
+      {
+        "client_id": "ep1_shots",
+        "title": "Episode 1 Storyboard Draft",
+        "nodes": [
+          {
+            "client_id": "shot_1",
+            "type": "video",
+            "title": "Shot 1 · Alley Approach",
+            "prompt": "Reference @Image 1 and @Image 2, slow dolly in under wet neon glow",
+            "aspect_ratio": "16:9",
+            "duration_seconds": 5,
+            "references": ["190000000000000001", "190000000000000002"]
+          }
+        ]
+      }
+    ]
+  }
+  EOF
+  ```
 - **Canvas copy**: `pinepix canvas clone <projectId> --name "..." --output json`. If the result is unknown, check `pinepix canvas list` before retrying, because each call creates another copy.
 - **Canvas pull / push**: `pinepix canvas sync <projectId> --mode pull --file ./canvas.json --output json` and `pinepix canvas sync <projectId> --mode push --file ./canvas.json --output json` (uses optimistic lock `version` and archives previous local snapshots into `old/`).
 - **Team space**: `pinepix space info --output json`, `pinepix space folders --output json`, `pinepix space assets --output json`.

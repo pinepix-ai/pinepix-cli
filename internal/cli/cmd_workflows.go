@@ -945,7 +945,7 @@ func (a *App) newCanvasCmd() *cobra.Command {
 	}
 	cloneCmd.Flags().StringVar(&cloneName, "name", "", "Optional name for the copy (the server derives one when omitted)")
 
-	cmd.AddCommand(listCmd, createCmd, getCmd, cloneCmd, syncCmd)
+	cmd.AddCommand(listCmd, createCmd, getCmd, cloneCmd, syncCmd, a.newCanvasDraftCmd())
 	return cmd
 }
 

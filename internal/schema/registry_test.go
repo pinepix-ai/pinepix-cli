@@ -77,6 +77,12 @@ func TestSchemaRegistryIntegrity(t *testing.T) {
 	if ver, ok := Lookup([]string{"version"}); !ok || !hasParam(ver, "check") {
 		t.Fatalf("expected version schema to document --check, got ok=%t schema=%+v", ok, ver)
 	}
+	if draft, ok := Lookup([]string{"canvas", "draft"}); !ok || !draft.Mutates || draft.Billable || !draft.SupportsDry || !hasParam(draft, "input") || !hasParam(draft, "idempotency-key") {
+		t.Fatalf("expected non-billable dry-runnable canvas draft schema with --input and --idempotency-key, got ok=%t schema=%+v", ok, draft)
+	}
+	if shotImg, ok := Lookup([]string{"drama", "shot", "image"}); !ok || !hasParam(shotImg, "character-layout") || !hasParam(shotImg, "scene-multiview") {
+		t.Fatalf("expected drama shot image schema to document --character-layout and --scene-multiview, got ok=%t schema=%+v", ok, shotImg)
+	}
 	if _, ok := Lookup([]string{"nonexistent"}); ok {
 		t.Fatalf("expected false for unknown command schema")
 	}
