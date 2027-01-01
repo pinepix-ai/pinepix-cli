@@ -15,7 +15,7 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/exitcode"
 )
 
-var defaultOAuthScopes = []string{"account:read", "media:read", "media:write", "project:write"}
+var defaultOAuthScopes = []string{"account:read", "media:read", "media:write", "project:read", "project:write"}
 
 func (a *App) newAuthCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -519,7 +519,7 @@ func (a *App) newAuthLogoutCmd() *cobra.Command {
 func (a *App) newAuthAccountCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "account",
-		Short: "Fetch remote identity, plan tier, and team workspace for the active profile",
+		Short: "Fetch remote identity profile for the active credential",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			client, profile, err := a.newAPIClient()

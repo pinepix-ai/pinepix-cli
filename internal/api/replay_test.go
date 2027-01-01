@@ -65,3 +65,29 @@ func TestFailedWritesKeepIdempotencyKey(t *testing.T) {
 		})
 	}
 }
+
+func TestHonorsIdempotencyKeyForNonDeduplicatedWrites(t *testing.T) {
+	ignored := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPatch, "/v1/canvas-projects/123"},
+		{http.MethodPost, "/v1/open/assets/stage"},
+		{http.MethodPost, "/v1/open/assets/stage/confirm"},
+		{http.MethodPost, "/v1/remakes/source-people"},
+		{http.MethodPut, "/v1/drama/projects/12/bible"},
+		{http.MethodPut, "/v1/drama/projects/12/episodes/1/script"},
+		{http.MethodPut, "/v1/drama/projects/12/episodes/1/storyboard"},
+	}
+	for _, tc := range ignored {
+		if HonorsIdempotencyKey(tc.method, tc.path) {
+			t.Errorf("expected HonorsIdempotencyKey(%s, %s) == false", tc.method, tc.path)
+		}
+	}
+	if !HonorsIdempotencyKey(http.MethodPost, "/v1/images/generations") {
+		t.Errorf("expected POST /v1/images/generations to honor Idempotency-Key")
+	}
+	if !HonorsIdempotencyKey(http.MethodPost, "/v1/videos/generations") {
+		t.Errorf("expected POST /v1/videos/generations to honor Idempotency-Key")
+	}
+}

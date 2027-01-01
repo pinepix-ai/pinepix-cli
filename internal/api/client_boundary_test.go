@@ -19,7 +19,7 @@ func TestDoJSONHeadersQueryAndEmptySuccessBody(t *testing.T) {
 	var gotAuth, gotDry, gotChannel, gotHost, gotIdem, gotCeiling, gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		gotDry = r.Header.Get(HeaderDryRun)
+		gotDry = r.Header.Get("X-Dry-Run")
 		gotChannel = r.Header.Get(HeaderClientChannel)
 		gotHost = r.Header.Get(HeaderHostPlatform)
 		gotIdem = r.Header.Get(HeaderIdempotencyKey)
@@ -38,7 +38,6 @@ func TestDoJSONHeadersQueryAndEmptySuccessBody(t *testing.T) {
 		Query:          url.Values{"scope": []string{"USER"}},
 		IdempotencyKey: "idem-h",
 		CreditCeiling:  &ceiling,
-		DryRun:         true,
 		RequestID:      "req-fixed",
 	})
 	if err != nil {
@@ -47,7 +46,7 @@ func TestDoJSONHeadersQueryAndEmptySuccessBody(t *testing.T) {
 	if meta.RequestID != "hdr-1" || meta.StatusCode != http.StatusNoContent {
 		t.Fatalf("unexpected meta: %+v", meta)
 	}
-	if gotAuth != "Bearer tok-1" || gotDry != "true" || gotChannel != "CLI" || gotHost != "cursor" || gotIdem != "idem-h" || gotCeiling != "40" {
+	if gotAuth != "Bearer tok-1" || gotDry != "" || gotChannel != "CLI" || gotHost != "cursor" || gotIdem != "idem-h" || gotCeiling != "40" {
 		t.Fatalf("headers mismatch auth=%q dry=%q channel=%q host=%q idem=%q ceiling=%q", gotAuth, gotDry, gotChannel, gotHost, gotIdem, gotCeiling)
 	}
 	if gotQuery != "scope=USER" {
@@ -117,24 +116,34 @@ func TestDoJSONSkipAuthDecodeErrorAndRefreshFailures(t *testing.T) {
 
 func TestMapHTTPErrorStatusFallbacksAndIdempotency(t *testing.T) {
 	cases := []struct {
-		status int
-		body   string
-		want   int
-		code   string
+		status    int
+		body      string
+		want      int
+		code      string
+		retryable bool
 	}{
 		{status: http.StatusUnauthorized, body: `{}`, want: exitcode.AuthRequired, code: "AUTH_REQUIRED"},
 		{status: http.StatusPaymentRequired, body: `{"message":"pay"}`, want: exitcode.PolicyBlocked, code: "POLICY_BLOCKED"},
 		{status: http.StatusForbidden, body: `{"error":"nope","error_description":"denied"}`, want: exitcode.PolicyBlocked, code: "NOPE"},
 		{status: http.StatusBadRequest, body: `not-json`, want: exitcode.InvalidArgs, code: "INVALID_ARGUMENT"},
 		{status: http.StatusUnprocessableEntity, body: `{}`, want: exitcode.InvalidArgs, code: "INVALID_ARGUMENT"},
-		{status: http.StatusTooManyRequests, body: `{"code":"RATE_LIMITED","message":"slow down"}`, want: exitcode.GeneralError, code: "RATE_LIMITED"},
-		{status: http.StatusBadGateway, body: `{}`, want: exitcode.GeneralError, code: "HTTP_502"},
+		{status: http.StatusUnprocessableEntity, body: `{"code":"AI_CONTENT_BLOCKED","message":"content blocked"}`, want: exitcode.PolicyBlocked, code: "AI_CONTENT_BLOCKED"},
+		{status: http.StatusConflict, body: `{"code":"REMAKE_OVERWRITE_CONFIRM_REQUIRED","message":"confirm overwrite"}`, want: exitcode.ConfirmationRequired, code: "REMAKE_OVERWRITE_CONFIRM_REQUIRED"},
+		{status: http.StatusConflict, body: `{"code":"CHARACTER_PRICE_CHANGED","message":"price changed"}`, want: exitcode.ConfirmationRequired, code: "CHARACTER_PRICE_CHANGED"},
+		{status: http.StatusTooManyRequests, body: `{"code":"RATE_LIMITED","message":"slow down"}`, want: exitcode.GeneralError, code: "RATE_LIMITED", retryable: true},
+		{status: http.StatusTooManyRequests, body: `{"code":"VERIFICATION_CODE_TOO_FREQUENT","message":"too frequent"}`, want: exitcode.GeneralError, code: "VERIFICATION_CODE_TOO_FREQUENT", retryable: true},
+		{status: http.StatusInternalServerError, body: `{"code":"INTERNAL_ERROR","message":"db hiccup"}`, want: exitcode.GeneralError, code: "INTERNAL_ERROR", retryable: true},
+		{status: http.StatusBadGateway, body: `{}`, want: exitcode.GeneralError, code: "HTTP_502", retryable: true},
+		{status: http.StatusServiceUnavailable, body: `{"code":"SERVICE_UNAVAILABLE","message":"upstream unavailable"}`, want: exitcode.GeneralError, code: "SERVICE_UNAVAILABLE", retryable: true},
 	}
 	for _, tc := range cases {
 		err := mapHTTPError(tc.status, []byte(tc.body), "req-fallback")
 		ce := exitcode.AsCoded(err)
-		if ce.Code != tc.want || ce.ErrCode != tc.code {
-			t.Errorf("status=%d body=%s: got exit=%d code=%s (%v)", tc.status, tc.body, ce.Code, ce.ErrCode, err)
+		if ce.Code != tc.want || ce.ErrCode != tc.code || ce.HTTPStatus != tc.status {
+			t.Errorf("status=%d body=%s: got exit=%d code=%s httpStatus=%d (%v)", tc.status, tc.body, ce.Code, ce.ErrCode, ce.HTTPStatus, err)
+		}
+		if got := IsRetryablePollError(err); got != tc.retryable {
+			t.Errorf("status=%d body=%s: IsRetryablePollError=%t, want %t", tc.status, tc.body, got, tc.retryable)
 		}
 	}
 }

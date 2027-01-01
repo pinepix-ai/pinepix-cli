@@ -86,7 +86,7 @@ var registry = map[string]CommandSchema{
 		ExitCodes:   []int{0, 1, 2},
 		Params: []ParamSchema{
 			{Name: "no-browser", Type: "boolean", Default: false, Description: "Do not auto-open the system browser."},
-			{Name: "scopes", Type: "string[]", Default: []string{"account:read", "media:read", "media:write", "project:write"}, Description: "Requested minimal OAuth scopes."},
+			{Name: "scopes", Type: "string[]", Default: []string{"account:read", "media:read", "media:write", "project:read", "project:write"}, Description: "Requested minimal OAuth scopes."},
 			{Name: "device-label", Type: "string", Description: "Human-readable label shown on the Web approval page."},
 			{Name: "host", Type: "string", Description: "Override auto-detected agent host platform (e.g. claude-code, codex, workbuddy, cursor)."},
 		},
@@ -194,10 +194,7 @@ var registry = map[string]CommandSchema{
 		Billable:    false,
 		SupportsDry: false,
 		ExitCodes:   []int{0, 1, 11, 13},
-		Params: []ParamSchema{
-			{Name: "details", Type: "boolean", Default: false, Description: "Include detailed credit bucket breakdown."},
-		},
-		Example: "pinepix credits summary --output json",
+		Example:     "pinepix credits summary --output json",
 	},
 	"credits ledger": {
 		Command:     "credits ledger",
@@ -531,7 +528,7 @@ var registry = map[string]CommandSchema{
 		SupportsDry: false,
 		ExitCodes:   []int{0, 1, 2, 11, 13},
 		Params: []ParamSchema{
-			{Name: "status", Type: "string", Description: "Filter by status (QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED)."},
+			{Name: "status", Type: "string", Enum: []string{"PENDING", "SUBMITTING", "RUNNING", "NEEDS_RECONCILE", "SUCCEEDED", "FAILED", "CANCELLED"}, Description: "Filter by status (PENDING | SUBMITTING | RUNNING | NEEDS_RECONCILE | SUCCEEDED | FAILED | CANCELLED)."},
 			{Name: "limit", Type: "integer", Default: 20, Description: "Maximum jobs to return."},
 			{Name: "cursor", Type: "string", Description: "Pagination cursor."},
 		},
@@ -557,7 +554,7 @@ var registry = map[string]CommandSchema{
 		Mutates:     false,
 		Billable:    false,
 		SupportsDry: false,
-		ExitCodes:   []int{0, 1, 2, 11, 20},
+		ExitCodes:   []int{0, 1, 2, 11, 13, 20},
 		Params: []ParamSchema{
 			{Name: "jobId", Type: "string", Required: true, Description: "Job ID to poll."},
 			{Name: "interval", Type: "duration", Default: "3s", Description: "Polling interval."},
@@ -588,7 +585,7 @@ var registry = map[string]CommandSchema{
 		Mutates:     true,
 		Billable:    false,
 		SupportsDry: false,
-		ExitCodes:   []int{0, 1, 2, 11, 20},
+		ExitCodes:   []int{0, 1, 2, 11, 13, 20},
 		Params: []ParamSchema{
 			{Name: "jobId", Type: "string", Required: true, Description: "Completed job ID."},
 			{Name: "out", Type: "string", Description: "Destination local file path (or directory when --all is set)."},
@@ -653,7 +650,10 @@ var registry = map[string]CommandSchema{
 		Billable:    false,
 		SupportsDry: true,
 		ExitCodes:   []int{0, 1, 2, 11, 13},
-		Example:     "pinepix remake stop 123456 --output json",
+		Params: []ParamSchema{
+			{Name: "remakeId", Type: "string", Required: true, Description: "Managed remake project ID."},
+		},
+		Example: "pinepix remake stop 123456 --output json",
 	},
 	"translate languages": {
 		Command:     "translate languages",
@@ -791,7 +791,10 @@ var registry = map[string]CommandSchema{
 		Billable:    false,
 		SupportsDry: false,
 		ExitCodes:   []int{0, 1, 2, 11, 13},
-		Example:     "pinepix pdp get 123456 --output json",
+		Params: []ParamSchema{
+			{Name: "planId", Type: "string", Required: true, Description: "Product plan ID."},
+		},
+		Example: "pinepix pdp get 123456 --output json",
 	},
 	"pdp plan": {
 		Command:     "pdp plan",
@@ -903,7 +906,10 @@ var registry = map[string]CommandSchema{
 		Billable:    false,
 		SupportsDry: false,
 		ExitCodes:   []int{0, 1, 2, 11, 13},
-		Example:     "pinepix canvas get 123456 --output json",
+		Params: []ParamSchema{
+			{Name: "projectId", Type: "string", Required: true, Description: "Canvas project ID."},
+		},
+		Example: "pinepix canvas get 123456 --output json",
 	},
 	"canvas clone": {
 		Command:     "canvas clone",
@@ -936,7 +942,7 @@ var registry = map[string]CommandSchema{
 	},
 	"canvas draft": {
 		Command:     "canvas draft",
-		Summary:     "Declaratively lay out storyboard draft groups and video/image/text nodes on a FlowCanvas at zero credits with automatic non-overlapping layout, idempotency, and optimistic-lock CAS retry.",
+		Summary:     "Declaratively lay out storyboard draft groups and video/image/text nodes on a FlowCanvas at zero credits with automatic non-overlapping layout, global --idempotency-key support (reused=true only before the canvas is saved in the web UI), and optimistic-lock CAS retry.",
 		Endpoint:    "GET/PATCH /v1/canvas-projects/{id}",
 		Mutates:     true,
 		Billable:    false,
@@ -945,7 +951,6 @@ var registry = map[string]CommandSchema{
 		Params: []ParamSchema{
 			{Name: "projectId", Type: "string", Required: true, Description: "Target FlowCanvas project ID."},
 			{Name: "input", Type: "string", Required: true, Description: "Path to declarative draft JSON file ({groups[], nodes[]}), or '-' to read from stdin."},
-			{Name: "idempotency-key", Type: "string", Description: "Optional stable key stored as draftKey/draftHash metadata (derived deterministically from projectId + normalized input when omitted); repeating with the same input returns existing IDs with reused=true only before the canvas is saved in the web UI."},
 		},
 		Example: "pinepix canvas draft 123456 --input ./storyboard-draft.json --idempotency-key ep1-draft-v1 --output json",
 	},
@@ -984,7 +989,10 @@ var registry = map[string]CommandSchema{
 		Billable:    false,
 		SupportsDry: false,
 		ExitCodes:   []int{0, 1, 2, 11, 13},
-		Example:     "pinepix drama get 123456 --output json",
+		Params: []ParamSchema{
+			{Name: "projectId", Type: "string", Required: true, Description: "Drama project ID."},
+		},
+		Example: "pinepix drama get 123456 --output json",
 	},
 	"drama source-register": {
 		Command:     "drama source-register",

@@ -159,7 +159,7 @@ var remakeStepRegistry = map[string]CommandSchema{
 		ExitCodes:   []int{0, 1, 2, 11, 13, 20},
 		Params: params([]ParamSchema{
 			remakeIDParam,
-			{Name: "mode", Type: "string", Enum: []string{"ALL", "SRT_ONLY", "STORYBOARD_ONLY"}, Default: "ALL", Description: "What to write."},
+			{Name: "mode", Type: "string", Enum: []string{"ALL", "SRT_ONLY", "STORYBOARD_ONLY"}, Description: "What to write (defaults to ALL when omitted)."},
 			{Name: "overwrite", Type: "boolean", Default: false, Description: "Confirm discarding existing storyboards and segment videos."},
 		}, remakeWaitParams("15m")),
 		Example: "pinepix remake step script 123456 --output json",

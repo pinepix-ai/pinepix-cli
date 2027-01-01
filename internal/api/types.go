@@ -139,7 +139,6 @@ type AssetDownloadResponse struct {
 	CDNURL      string `json:"cdnUrl,omitempty"`
 	ExpiresAt   string `json:"expiresAt,omitempty"`
 	FileName    string `json:"fileName,omitempty"`
-	MimeType    string `json:"mimeType,omitempty"`
 }
 
 // EstimateRequest aligns with POST /v1/open/estimate.
@@ -226,24 +225,31 @@ func isSuccessStatus(status string) bool {
 
 // Job aligns with GET /v1/jobs/{id} (JobView uses "id" while remaining compatible with "jobId").
 type Job struct {
-	ID          string          `json:"id,omitempty"`
-	JobID       string          `json:"jobId"`
-	Type        string          `json:"type,omitempty"`
-	Status      string          `json:"status"` // PENDING | SUBMITTING | RUNNING | NEEDS_RECONCILE | SUCCEEDED | FAILED | CANCELLED
-	Progress    int             `json:"progress,omitempty"`
-	Stage       string          `json:"stage,omitempty"`
-	Model       string          `json:"model,omitempty"`
-	Channel     string          `json:"channel,omitempty"`
-	Credits     *int64          `json:"credits,omitempty"`
-	DownloadURL string          `json:"downloadUrl,omitempty"`
-	Result      json.RawMessage `json:"result,omitempty"`
-	Outputs     json.RawMessage `json:"outputs,omitempty"`
-	ErrorCode   string          `json:"errorCode,omitempty"`
-	ErrorMsg    string          `json:"errorMessage,omitempty"`
-	CreatedAt   string          `json:"createdAt,omitempty"`
-	StartedAt   string          `json:"startedAt,omitempty"`
-	FinishedAt  string          `json:"finishedAt,omitempty"`
-	UpdatedAt   string          `json:"updatedAt,omitempty"`
+	ID                string          `json:"id,omitempty"`
+	JobID             string          `json:"jobId"`
+	Type              string          `json:"type,omitempty"`
+	Status            string          `json:"status"` // PENDING | SUBMITTING | RUNNING | NEEDS_RECONCILE | SUCCEEDED | FAILED | CANCELLED
+	Progress          int             `json:"progress,omitempty"`
+	Stage             string          `json:"stage,omitempty"`
+	BizType           string          `json:"bizType,omitempty"`
+	BizID             string          `json:"bizId,omitempty"`
+	ParentJobID       string          `json:"parentJobId,omitempty"`
+	Input             json.RawMessage `json:"input,omitempty"`
+	Model             string          `json:"model,omitempty"`
+	Channel           string          `json:"channel,omitempty"`
+	Credits           *int64          `json:"credits,omitempty"`
+	EstimatedSeconds  *int            `json:"estimatedSeconds,omitempty"`
+	Cancellable       *bool           `json:"cancellable,omitempty"`
+	CancelRequestedAt string          `json:"cancelRequestedAt,omitempty"`
+	DownloadURL       string          `json:"downloadUrl,omitempty"`
+	Result            json.RawMessage `json:"result,omitempty"`
+	Outputs           json.RawMessage `json:"outputs,omitempty"`
+	ErrorCode         string          `json:"errorCode,omitempty"`
+	ErrorMsg          string          `json:"errorMessage,omitempty"`
+	CreatedAt         string          `json:"createdAt,omitempty"`
+	StartedAt         string          `json:"startedAt,omitempty"`
+	FinishedAt        string          `json:"finishedAt,omitempty"`
+	UpdatedAt         string          `json:"updatedAt,omitempty"`
 }
 
 func (j *Job) UnmarshalJSON(data []byte) error {

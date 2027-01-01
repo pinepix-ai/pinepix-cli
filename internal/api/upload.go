@@ -401,11 +401,45 @@ func (c *Client) uploadPresigned(ctx context.Context, filePath string, size int6
 
 // DownloadToFile downloads a remote artifact to destPath atomically and verifies non-empty content.
 func (c *Client) DownloadToFile(ctx context.Context, downloadURL, destPath string, sendAuth bool) (*DownloadResult, error) {
-	if strings.TrimSpace(downloadURL) == "" {
-		return nil, exitcode.InvalidArg("download URL is empty")
-	}
 	if strings.TrimSpace(destPath) == "" {
 		return nil, exitcode.InvalidArg("destination path is required")
+	}
+	return c.downloadAtomic(ctx, downloadURL, filepath.Dir(destPath), func(string) (string, error) {
+		return destPath, nil
+	}, sendAuth)
+}
+
+// DownloadToDir downloads a remote artifact into outDir atomically, resolving the file name from the
+// response Content-Type header before finalizing the file.
+func (c *Client) DownloadToDir(
+	ctx context.Context,
+	downloadURL, outDir string,
+	nameForContentType func(contentType string) string,
+	sendAuth bool,
+) (*DownloadResult, error) {
+	if strings.TrimSpace(outDir) == "" {
+		return nil, exitcode.InvalidArg("destination directory is required")
+	}
+	if nameForContentType == nil {
+		return nil, exitcode.InvalidArg("download filename resolver is required")
+	}
+	return c.downloadAtomic(ctx, downloadURL, outDir, func(contentType string) (string, error) {
+		name := strings.TrimSpace(nameForContentType(contentType))
+		if name == "" {
+			return "", exitcode.InvalidArg("resolved download filename is empty")
+		}
+		return filepath.Join(outDir, name), nil
+	}, sendAuth)
+}
+
+func (c *Client) downloadAtomic(
+	ctx context.Context,
+	downloadURL, dir string,
+	resolveDest func(contentType string) (string, error),
+	sendAuth bool,
+) (*DownloadResult, error) {
+	if strings.TrimSpace(downloadURL) == "" {
+		return nil, exitcode.InvalidArg("download URL is empty")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
@@ -444,7 +478,11 @@ func (c *Client) DownloadToFile(ctx context.Context, downloadURL, destPath strin
 		return nil, exitcode.New(exitcode.GeneralError, "DOWNLOAD_HTTP_ERROR", fmt.Sprintf("download %q returned HTTP %d", sanitizeURL(downloadURL), resp.StatusCode))
 	}
 
-	dir := filepath.Dir(destPath)
+	contentType := resp.Header.Get("Content-Type")
+	destPath, err := resolveDest(contentType)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, exitcode.Wrap(exitcode.GeneralError, "DIR_CREATE_ERROR", fmt.Sprintf("failed creating directory %q", dir), err)
 	}
@@ -482,7 +520,7 @@ func (c *Client) DownloadToFile(ctx context.Context, downloadURL, destPath strin
 		Path:         destPath,
 		BytesWritten: written,
 		SHA256:       hex.EncodeToString(hasher.Sum(nil)),
-		ContentType:  resp.Header.Get("Content-Type"),
+		ContentType:  contentType,
 	}, nil
 }
 

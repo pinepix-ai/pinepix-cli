@@ -26,7 +26,6 @@ const (
 	HeaderRequestID      = "X-Request-Id"
 	HeaderIdempotencyKey = "Idempotency-Key"
 	HeaderCreditCeiling  = "X-Credit-Ceiling"
-	HeaderDryRun         = "X-Dry-Run"
 	HeaderClientChannel  = "X-Client-Channel"
 	HeaderHostPlatform   = "X-Agent-Host"
 	HeaderTaskKey        = "X-Pinepix-Task"
@@ -69,7 +68,6 @@ type RequestOptions struct {
 	Query          url.Values
 	IdempotencyKey string
 	CreditCeiling  *int64
-	DryRun         bool
 	SkipAuth       bool
 	RequestID      string
 	TaskKey        string
@@ -245,9 +243,6 @@ func (c *Client) sendOnce(
 	if opts.CreditCeiling != nil {
 		req.Header.Set(HeaderCreditCeiling, strconv.FormatInt(*opts.CreditCeiling, 10))
 	}
-	if opts.DryRun {
-		req.Header.Set(HeaderDryRun, "true")
-	}
 	taskKey := strings.TrimSpace(c.TaskKey)
 	if opts != nil && strings.TrimSpace(opts.TaskKey) != "" {
 		taskKey = strings.TrimSpace(opts.TaskKey)
@@ -399,15 +394,19 @@ func mapHTTPError(status int, body []byte, requestID string) error {
 	if details == nil && len(parsed.Data) > 0 {
 		details = parsed.Data
 	}
+	withStatus := func(ce *exitcode.CodedError) error {
+		ce.HTTPStatus = status
+		return ce
+	}
 	switch errCode {
-	case "CREDIT_APPROVAL_REQUIRED", "TASK_BUDGET_EXCEEDED", "CONFIRMATION_REQUIRED":
-		return exitcode.ConfirmationError(errCode, msg, details, requestID)
-	case "CREDIT_INSUFFICIENT", "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_FEATURE_NOT_INCLUDED", "PLAN_UPGRADE_REQUIRED", "ACCOUNT_DISABLED", "POLICY_BLOCKED", "FORBIDDEN", "CLI_UPGRADE_REQUIRED":
-		return exitcode.PolicyError(errCode, msg, details, requestID)
+	case "CREDIT_APPROVAL_REQUIRED", "TASK_BUDGET_EXCEEDED", "CONFIRMATION_REQUIRED", "REMAKE_OVERWRITE_CONFIRM_REQUIRED", "CHARACTER_PRICE_CHANGED":
+		return withStatus(exitcode.ConfirmationError(errCode, msg, details, requestID))
+	case "CREDIT_INSUFFICIENT", "INSUFFICIENT_CREDITS", "API_KEY_DAILY_LIMIT_EXCEEDED", "SCOPE_FORBIDDEN", "PLAN_FEATURE_NOT_INCLUDED", "PLAN_UPGRADE_REQUIRED", "ACCOUNT_DISABLED", "POLICY_BLOCKED", "FORBIDDEN", "CLI_UPGRADE_REQUIRED", "AI_CONTENT_BLOCKED":
+		return withStatus(exitcode.PolicyError(errCode, msg, details, requestID))
 	case "AUTH_REQUIRED", "UNAUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REVOKED", "INVALID_API_KEY", "DEVICE_CODE_EXPIRED", "DEVICE_AUTHORIZATION_DENIED":
-		return exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID)
+		return withStatus(exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID))
 	case "VALIDATION_FAILED", "VALIDATION_ERROR", "BAD_REQUEST", "IDEMPOTENCY_KEY_REQUIRED", "INVALID_ARGUMENT":
-		return exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID)
+		return withStatus(exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID))
 	}
 
 	switch status {
@@ -415,27 +414,27 @@ func mapHTTPError(status int, body []byte, requestID string) error {
 		if errCode == "" {
 			errCode = "AUTH_REQUIRED"
 		}
-		return exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID)
+		return withStatus(exitcode.WithDetails(exitcode.AuthRequired, errCode, msg, details, requestID))
 	case http.StatusPaymentRequired, http.StatusForbidden:
 		if errCode == "" {
 			errCode = "POLICY_BLOCKED"
 		}
-		return exitcode.PolicyError(errCode, msg, details, requestID)
+		return withStatus(exitcode.PolicyError(errCode, msg, details, requestID))
 	case http.StatusUpgradeRequired:
 		if errCode == "" {
 			errCode = "CLI_UPGRADE_REQUIRED"
 		}
-		return exitcode.PolicyError(errCode, msg, details, requestID)
+		return withStatus(exitcode.PolicyError(errCode, msg, details, requestID))
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		if errCode == "" {
 			errCode = "INVALID_ARGUMENT"
 		}
-		return exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID)
+		return withStatus(exitcode.WithDetails(exitcode.InvalidArgs, errCode, msg, details, requestID))
 	default:
 		if errCode == "" {
 			errCode = fmt.Sprintf("HTTP_%d", status)
 		}
-		return exitcode.WithDetails(exitcode.GeneralError, errCode, msg, details, requestID)
+		return withStatus(exitcode.WithDetails(exitcode.GeneralError, errCode, msg, details, requestID))
 	}
 }
 
@@ -525,6 +524,9 @@ func IsRetryablePollError(err error) bool {
 	var ce *exitcode.CodedError
 	if !errors.As(err, &ce) {
 		return false
+	}
+	if ce.HTTPStatus == http.StatusTooManyRequests || (ce.HTTPStatus >= 500 && ce.HTTPStatus < 600) {
+		return true
 	}
 	switch ce.ErrCode {
 	case "NETWORK_ERROR", "RESPONSE_READ_ERROR", "REQUEST_TIMEOUT", "RATE_LIMITED":

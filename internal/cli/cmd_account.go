@@ -22,7 +22,6 @@ func (a *App) newCreditsCmd() *cobra.Command {
 		Short: "Inspect personal or team credits balance and ledger",
 	}
 
-	var details bool
 	summaryCmd := &cobra.Command{
 		Use:   "summary",
 		Short: "Show available credits, daily limit usage, and recharge guidance",
@@ -32,21 +31,14 @@ func (a *App) newCreditsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			q := url.Values{}
-			if details {
-				q.Set("details", "true")
-			}
 			var resp api.CreditSummary
-			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/credits", nil, &resp, &api.RequestOptions{
-				Query: q,
-			})
+			meta, err := client.DoJSON(cmd.Context(), http.MethodGet, "/v1/credits", nil, &resp, nil)
 			if err != nil {
 				return err
 			}
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
 		},
 	}
-	summaryCmd.Flags().BoolVar(&details, "details", false, "Include detailed credit bucket breakdown")
 
 	var (
 		scope     string
@@ -183,7 +175,7 @@ func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
 	b.WriteString("Generated dynamically from `GET /v1/open/capabilities`.\n\n")
 	if models, ok := resp["models"].([]any); ok && len(models) > 0 {
 		if m, ok := models[0].(map[string]any); ok {
-			if name, _ := m["name"].(string); name != "" {
+			if name := resolveModelDisplayName(m); name != "" {
 				b.WriteString(fmt.Sprintf("- **Name**: %s\n", name))
 			}
 			if modality, _ := m["modality"].(string); modality != "" {
@@ -218,6 +210,24 @@ func renderModelSkillMarkdown(modelKey string, resp map[string]any) string {
 	b.Write(rawJSON)
 	b.WriteString("\n```\n")
 	return b.String()
+}
+
+func resolveModelDisplayName(m map[string]any) string {
+	if display, ok := m["display"].(map[string]any); ok {
+		if name, _ := display["name"].(string); strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+		if label, _ := display["label"].(string); strings.TrimSpace(label) != "" {
+			return strings.TrimSpace(label)
+		}
+	}
+	if name, _ := m["name"].(string); strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	if label, _ := m["label"].(string); strings.TrimSpace(label) != "" {
+		return strings.TrimSpace(label)
+	}
+	return ""
 }
 
 func normalizeLedgerScope(raw string) (string, error) {
