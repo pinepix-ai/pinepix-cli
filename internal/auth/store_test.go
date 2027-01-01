@@ -260,3 +260,67 @@ func TestFileStoreConcurrentRoundTrip(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestFileStoreXDGFallbackToLegacyUserConfigDir(t *testing.T) {
+	xdgDir := t.TempDir()
+	legacyDir := t.TempDir()
+
+	// Seed credentials in the legacy UserConfigDir path (pre-XDG migration location on macOS/Windows).
+	legacyPath := filepath.Join(legacyDir, "pinepix", "credentials.json")
+	legacyStore, err := NewFileStore(legacyPath)
+	if err != nil {
+		t.Fatalf("NewFileStore legacy: %v", err)
+	}
+	if err := legacyStore.Set("default", &Credentials{AuthType: AuthTypeAPIKey, APIKey: "pk_live_legacy_123456"}); err != nil {
+		t.Fatalf("seed legacy default: %v", err)
+	}
+	if err := legacyStore.Set("work", &Credentials{AuthType: AuthTypeOAuth, AccessToken: "legacy-work-tok"}); err != nil {
+		t.Fatalf("seed legacy work: %v", err)
+	}
+
+	store, err := newFileStoreWithConfigDir(
+		"",
+		func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return xdgDir
+			}
+			return ""
+		},
+		func() (string, error) { return legacyDir, nil },
+	)
+	if err != nil {
+		t.Fatalf("newFileStoreWithConfigDir: %v", err)
+	}
+	wantNewPath := filepath.Join(xdgDir, "pinepix", "credentials.json")
+	if store.Path != wantNewPath {
+		t.Fatalf("expected XDG path %q, got %q", wantNewPath, store.Path)
+	}
+
+	// 1. New XDG path does not exist yet -> Get falls back to legacy credentials.
+	got, err := store.Get("default")
+	if err != nil || got.APIKey != "pk_live_legacy_123456" {
+		t.Fatalf("expected fallback read from legacy path, got=%+v err=%v", got, err)
+	}
+
+	// 2. Set writes into the new XDG path while carrying over existing profiles.
+	if err := store.Set("staging", &Credentials{AuthType: AuthTypeAPIKey, APIKey: "pk_live_staging_123456"}); err != nil {
+		t.Fatalf("Set staging: %v", err)
+	}
+	if _, err := os.Stat(wantNewPath); err != nil {
+		t.Fatalf("expected new XDG credentials file to be created: %v", err)
+	}
+	if gotDefault, err := store.Get("default"); err != nil || gotDefault.APIKey != "pk_live_legacy_123456" {
+		t.Fatalf("migrated XDG store must preserve legacy default profile, got=%+v err=%v", gotDefault, err)
+	}
+	if gotStaging, err := store.Get("staging"); err != nil || gotStaging.APIKey != "pk_live_staging_123456" {
+		t.Fatalf("expected staging profile in new XDG store, got=%+v err=%v", gotStaging, err)
+	}
+
+	// 3. Delete removes from new XDG store and does not resurrect from legacy file.
+	if err := store.Delete("work"); err != nil {
+		t.Fatalf("Delete work: %v", err)
+	}
+	if _, err := store.Get("work"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted profile must not resurrect from legacy path, got err=%v", err)
+	}
+}

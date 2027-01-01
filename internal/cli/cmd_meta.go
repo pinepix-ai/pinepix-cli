@@ -80,6 +80,10 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.suppressUpdateNotice = true
 
+			if cmd.Flags().Changed("base-url") || (cmd.Root() != nil && cmd.Root().PersistentFlags().Changed("base-url")) {
+				return exitcode.InvalidArg("--base-url is the global API URL flag and is not accepted by `pinepix upgrade`; use --manifest-base-url to override the release archive directory URL")
+			}
+
 			cleanSource := strings.ToLower(strings.TrimSpace(source))
 			if cleanSource == "" {
 				cleanSource = update.SourceCDN

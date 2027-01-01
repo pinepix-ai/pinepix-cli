@@ -164,13 +164,16 @@ func (a *App) waitRemakeSettled(
 				return &project, nil
 			}
 		} else {
-			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			if errors.Is(ctx.Err(), context.Canceled) {
 				return nil, settleTimeoutErr("waiting for remake state sync was cancelled; check it with `pinepix remake step get` without resubmitting")
 			}
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || exitcode.CodeOf(err) == exitcode.Timeout {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				return nil, settleTimeoutErr("the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting")
 			}
 			if !api.IsRetryablePollError(err) || transientErrors >= remakeSettleMaxTransientRetries {
+				if exitcode.CodeOf(err) == exitcode.Timeout {
+					return nil, settleTimeoutErr("the job finished but the remake has not been updated yet; check it with `pinepix remake step get` without resubmitting")
+				}
 				return nil, exitcode.AddDetails(err, map[string]any{
 					"remakeId":   remakeID,
 					"jobId":      jobID,

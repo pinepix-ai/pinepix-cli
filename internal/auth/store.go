@@ -117,36 +117,61 @@ func (k *KeyringStore) Set(profile string, creds *Credentials) error {
 
 // FileStore persists credentials in a 0600-protected JSON file for headless Linux/Docker environments.
 type FileStore struct {
-	Path string
-	mu   sync.Mutex
+	Path       string
+	legacyPath string
+	mu         sync.Mutex
 }
 
 func NewFileStore(path string) (*FileStore, error) {
+	return newFileStoreWithConfigDir(path, os.Getenv, os.UserConfigDir)
+}
+
+func newFileStoreWithConfigDir(path string, getenv func(string) string, userConfigDir func() (string, error)) (*FileStore, error) {
+	var legacyPath string
 	if strings.TrimSpace(path) == "" {
-		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		legacyDir, legacyErr := resolveLegacyConfigDir(userConfigDir)
+		if xdg := strings.TrimSpace(getenv("XDG_CONFIG_HOME")); xdg != "" {
 			path = filepath.Join(xdg, "pinepix", "credentials.json")
-		} else {
-			dir, err := os.UserConfigDir()
-			if err != nil {
-				home, herr := os.UserHomeDir()
-				if herr != nil {
-					return nil, fmt.Errorf("resolve config dir: %w", err)
+			if legacyErr == nil && legacyDir != "" {
+				candidate := filepath.Join(legacyDir, "pinepix", "credentials.json")
+				if filepath.Clean(candidate) != filepath.Clean(path) {
+					legacyPath = candidate
 				}
-				dir = filepath.Join(home, ".config")
 			}
-			path = filepath.Join(dir, "pinepix", "credentials.json")
+		} else {
+			if legacyErr != nil {
+				return nil, legacyErr
+			}
+			path = filepath.Join(legacyDir, "pinepix", "credentials.json")
 		}
 	}
-	return &FileStore{Path: path}, nil
+	return &FileStore{Path: path, legacyPath: legacyPath}, nil
+}
+
+func resolveLegacyConfigDir(userConfigDir func() (string, error)) (string, error) {
+	dir, err := userConfigDir()
+	if err != nil {
+		home, herr := os.UserHomeDir()
+		if herr != nil {
+			return "", fmt.Errorf("resolve config dir: %w", err)
+		}
+		dir = filepath.Join(home, ".config")
+	}
+	return dir, nil
 }
 
 func (f *FileStore) loadLocked() (map[string]Credentials, error) {
 	data, err := os.ReadFile(f.Path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return make(map[string]Credentials), nil
+		if errors.Is(err, os.ErrNotExist) && f.legacyPath != "" {
+			data, err = os.ReadFile(f.legacyPath)
 		}
-		return nil, err
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return make(map[string]Credentials), nil
+			}
+			return nil, err
+		}
 	}
 	var m map[string]Credentials
 	if err := json.Unmarshal(data, &m); err != nil {

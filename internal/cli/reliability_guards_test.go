@@ -20,6 +20,10 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/update"
 )
 
+type cliRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f cliRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 type stubPoller struct {
 	fn func(ctx context.Context, deviceCode string) (*auth.DeviceTokenResponse, error)
 }
@@ -258,6 +262,34 @@ func TestUpgradeManifestBaseURLDoesNotShadowGlobalBaseURL(t *testing.T) {
 	if !strings.Contains(nextAction, "--manifest-base-url "+srv.URL) || !strings.Contains(nextAction, "--cdn-base-url "+srv.URL) {
 		t.Fatalf("expected confirmation nextAction to preserve --manifest-base-url and --cdn-base-url, got %q", nextAction)
 	}
+
+	// Passing global --base-url to `upgrade` must fail with exit 2 and guide callers to --manifest-base-url
+	// instead of silently falling back to the official CDN.
+	var requests atomic.Int32
+	app.HTTPClient = &http.Client{
+		Transport: cliRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			requests.Add(1)
+			return nil, errors.New("unexpected network call")
+		}),
+	}
+	app.Upgrader.Client = app.HTTPClient
+	for _, args := range [][]string{
+		{"upgrade", "--base-url", srv.URL},
+		{"--base-url", srv.URL, "upgrade", "--check"},
+	} {
+		out.Reset()
+		code := app.Execute(context.Background(), args)
+		if code != exitcode.InvalidArgs {
+			t.Fatalf("%v: expected exit 2 INVALID_ARGUMENT, got %d out=%s", args, code, out.String())
+		}
+		env := decodeEnvelope(t, out)
+		if env.Error == nil || !strings.Contains(env.Error.Message, "--manifest-base-url") {
+			t.Fatalf("%v: expected error guiding to --manifest-base-url, got %+v", args, env.Error)
+		}
+		if requests.Load() != 0 {
+			t.Fatalf("%v: expected 0 HTTP requests, got %d", args, requests.Load())
+		}
+	}
 }
 
 func TestDefaultEditModelMaskWithRefsChecksReferenceLimit(t *testing.T) {
@@ -415,6 +447,83 @@ func TestRemakeStepValidationAndSettleGuards(t *testing.T) {
 		}
 		if got := getCalls.Load(); got != remakeSettleMaxTransientRetries+1 {
 			t.Fatalf("expected %d GET calls (1 initial + %d retries), got %d", remakeSettleMaxTransientRetries+1, remakeSettleMaxTransientRetries, got)
+		}
+	})
+
+	t.Run("waitRemakeSettled retries transient per-request HTTP timeout when ctx is still active", func(t *testing.T) {
+		var getCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/remakes/7/analyze":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{"id": "j1", "status": "SUCCEEDED"}})
+			case "/v1/remakes/7":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": "OK",
+					"data": map[string]any{"id": "7", "status": "ANALYZED", "segments": []any{}},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		app, out, _, creds, clk := newTestApp(t, srv.URL)
+		baseTransport := srv.Client().Transport
+		app.HTTPClient = &http.Client{
+			Transport: cliRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/remakes/7" {
+					if getCalls.Add(1) <= 2 {
+						return nil, context.DeadlineExceeded
+					}
+				}
+				return baseTransport.RoundTrip(r)
+			}),
+		}
+		_ = creds.Set(config.DefaultProfileName, &auth.Credentials{
+			AuthType: auth.AuthTypeOAuth, AccessToken: "t", ExpiresAt: clk.Now().Add(time.Hour),
+		})
+		code := app.Execute(context.Background(), []string{"remake", "step", "analyze", "7"})
+		if code != exitcode.OK {
+			t.Fatalf("expected remake settle to recover after 2 per-request timeouts, got code=%d out=%s", code, out.String())
+		}
+		if got := getCalls.Load(); got != 3 {
+			t.Fatalf("expected 3 GET attempts (2 timeouts + 1 success), got %d", got)
+		}
+	})
+
+	t.Run("waitRemakeSettled stops immediately on outer ctx cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var getCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/remakes/7/analyze" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{"id": "j1", "status": "SUCCEEDED"}})
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		app, out, _, creds, clk := newTestApp(t, srv.URL)
+		baseTransport := srv.Client().Transport
+		app.HTTPClient = &http.Client{
+			Transport: cliRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/remakes/7" {
+					getCalls.Add(1)
+					cancel()
+					return nil, context.Canceled
+				}
+				return baseTransport.RoundTrip(r)
+			}),
+		}
+		_ = creds.Set(config.DefaultProfileName, &auth.Credentials{
+			AuthType: auth.AuthTypeOAuth, AccessToken: "t", ExpiresAt: clk.Now().Add(time.Hour),
+		})
+		code := app.Execute(ctx, []string{"remake", "step", "analyze", "7"})
+		if code != exitcode.Timeout {
+			t.Fatalf("expected exit 20 REMAKE_SYNC_TIMEOUT on ctx cancel, got %d out=%s", code, out.String())
+		}
+		if got := getCalls.Load(); got != 1 {
+			t.Fatalf("expected immediate stop on outer ctx cancel (1 GET call), got %d", got)
 		}
 	})
 }

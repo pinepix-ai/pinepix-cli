@@ -28,6 +28,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+
       - name: Run tests before release
         run: go test -race -count=1 ./...
 
