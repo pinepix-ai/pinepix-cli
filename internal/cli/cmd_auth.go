@@ -128,9 +128,10 @@ func normalizeHostPlatform(raw string) string {
 func (a *App) newAuthStatusCmd() *cobra.Command {
 	var verify bool
 	cmd := &cobra.Command{
-		Use:   "status",
-		Short: "Inspect local authentication state for the active profile (optionally verify remotely)",
-		Args:  cobra.NoArgs,
+		Use:         "status",
+		Short:       "Inspect local authentication state for the active profile (optionally verify remotely)",
+		Args:        cobra.NoArgs,
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			profile, baseURL, cfg, err := a.resolveProfileAndBaseURL()
 			if err != nil {
@@ -284,9 +285,10 @@ func (a *App) newAuthWaitCmd() *cobra.Command {
 func (a *App) newAuthSetKeyCmd() *cobra.Command {
 	var fromEnv bool
 	cmd := &cobra.Command{
-		Use:   "set-key",
-		Short: "Store a Scoped API Key into the OS keychain via stdin or PINEPIX_API_KEY",
-		Args:  cobra.NoArgs,
+		Use:         "set-key",
+		Short:       "Store a Scoped API Key into the OS keychain via stdin or PINEPIX_API_KEY",
+		Args:        cobra.NoArgs,
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.CredStore == nil {
 				return exitcode.New(exitcode.GeneralError, "KEYCHAIN_UNAVAILABLE", "credential store is not configured")
@@ -353,9 +355,10 @@ func (a *App) newAuthSetKeyCmd() *cobra.Command {
 
 func (a *App) newAuthListCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "list",
-		Short: "List configured local CLI profiles",
-		Args:  cobra.NoArgs,
+		Use:         "list",
+		Short:       "List configured local CLI profiles",
+		Args:        cobra.NoArgs,
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := a.loadConfig()
 			if err != nil {
@@ -389,9 +392,10 @@ func (a *App) newAuthListCmd() *cobra.Command {
 
 func (a *App) newAuthUseCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "use <profile>",
-		Short: "Switch the active CLI profile",
-		Args:  cobra.ExactArgs(1),
+		Use:         "use <profile>",
+		Short:       "Switch the active CLI profile",
+		Args:        cobra.ExactArgs(1),
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := strings.TrimSpace(args[0])
 			if target == "" {
@@ -419,9 +423,10 @@ func (a *App) newAuthUseCmd() *cobra.Command {
 
 func (a *App) newAuthRenameCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rename <old> <new>",
-		Short: "Rename an existing CLI profile and migrate its keychain credentials",
-		Args:  cobra.ExactArgs(2),
+		Use:         "rename <old> <new>",
+		Short:       "Rename an existing CLI profile and migrate its keychain credentials",
+		Args:        cobra.ExactArgs(2),
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			oldName := strings.TrimSpace(args[0])
 			newName := strings.TrimSpace(args[1])

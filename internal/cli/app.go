@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
 	"github.com/pinepix-ai/pinepix-cli/internal/auth"
 	"github.com/pinepix-ai/pinepix-cli/internal/config"
@@ -55,6 +57,7 @@ type App struct {
 
 	flags                GlobalFlags
 	updateResult         func() update.Result
+	onCommandResolved    func(*cobra.Command)
 	suppressUpdateNotice bool
 	authRefreshMu        sync.Mutex
 }
@@ -419,7 +422,7 @@ func (a *App) latestAvailableVersion() string {
 	if a.updateResult != nil {
 		latest = a.updateResult().Latest
 	}
-	if obs := a.Updates.ObservedNewer(); update.Newer(obs, latest) || (latest == "" && obs != "") {
+	if obs := a.Updates.CachedNewer(); update.Newer(obs, latest) || (latest == "" && obs != "") {
 		latest = obs
 	}
 	if !update.Newer(latest, current) {

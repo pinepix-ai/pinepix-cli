@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/pinepix-ai/pinepix-cli/internal/api"
@@ -153,6 +154,9 @@ func TestUpgradeCommandCheckDryRunConfirmAndExecute(t *testing.T) {
 	if data["dryRun"] != true || data["targetVersion"] != "0.7.0" {
 		t.Fatalf("unexpected dry-run data: %+v", data)
 	}
+	if cmdStr, _ := data["upgradeCommand"].(string); !strings.Contains(cmdStr, "--cdn-base-url "+srv.URL) {
+		t.Fatalf("dry-run upgradeCommand must forward --cdn-base-url, got %q", cmdStr)
+	}
 
 	// 4. upgrade without --yes exits 10 (human confirmation required) and supplies nextAction.
 	out.Reset()
@@ -165,8 +169,8 @@ func TestUpgradeCommandCheckDryRunConfirmAndExecute(t *testing.T) {
 		t.Fatalf("unexpected confirmation envelope: %+v", env)
 	}
 	details := env.Error.Details.(map[string]any)
-	if next, _ := details["nextAction"].(string); !strings.Contains(next, "pinepix upgrade") || !strings.Contains(next, "--yes") {
-		t.Fatalf("expected runnable nextAction, got %+v", details)
+	if next, _ := details["nextAction"].(string); !strings.Contains(next, "pinepix upgrade") || !strings.Contains(next, "--yes") || !strings.Contains(next, "--cdn-base-url "+srv.URL) {
+		t.Fatalf("expected runnable nextAction forwarding --cdn-base-url, got %+v", details)
 	}
 
 	// 5. upgrade --yes downloads, verifies, swaps binary, refreshes skills, and clears notice.
@@ -209,6 +213,14 @@ func TestUpgradeCommandCheckDryRunConfirmAndExecute(t *testing.T) {
 	out.Reset()
 	if code := app.Execute(context.Background(), []string{"upgrade", "--version", "../evil"}); code != exitcode.InvalidArgs {
 		t.Fatalf("invalid --version must exit 2, got %d", code)
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"upgrade", "--cdn-base-url", "http://cdn.example.com/cli"}); code != exitcode.InvalidArgs {
+		t.Fatalf("non-HTTPS non-loopback --cdn-base-url must exit 2, got %d stdout=%s", code, out.String())
+	}
+	out.Reset()
+	if code := app.Execute(context.Background(), []string{"upgrade", "--version", "0.7.0", "--manifest-base-url", "http://files.example.com/v0.7.0"}); code != exitcode.InvalidArgs {
+		t.Fatalf("non-HTTPS non-loopback --manifest-base-url must exit 2, got %d stdout=%s", code, out.String())
 	}
 
 	// 6. Now at target version (MarkInstalled already updated Checker), upgrade without --yes succeeds as a no-op.
@@ -301,5 +313,84 @@ func TestMetaUpdateNoticeAndServerVersionHeaders(t *testing.T) {
 	env = decodeEnvelope(t, out)
 	if env.Error == nil || env.Error.Code != "CLI_UPGRADE_REQUIRED" {
 		t.Fatalf("unexpected error envelope: %+v", env.Error)
+	}
+}
+
+func TestUpdateCheckSkipsCompletionAndLocalCommandsWithLeadingGlobalFlags(t *testing.T) {
+	var updateHits atomic.Int32
+	updateSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		updateHits.Add(1)
+		_, _ = w.Write([]byte("v0.9.0\n"))
+	}))
+	defer updateSrv.Close()
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest.txt" {
+			_, _ = w.Write([]byte("v0.7.0\n"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{}})
+	}))
+	defer apiSrv.Close()
+
+	app, out, errOut, _, clk := newTestApp(t, apiSrv.URL)
+	app.Updates = &update.Checker{
+		Current:   "0.6.2",
+		URL:       updateSrv.URL + "/latest.txt",
+		StatePath: filepath.Join(t.TempDir(), "update-check.json"),
+		Now:       clk.Now,
+	}
+
+	cases := [][]string{
+		{"--output", "json", "completion", "bash"},
+		{"--profile", "work", "completion", "zsh"},
+		{"--output", "json", "upgrade", "--check", "--cdn-base-url", apiSrv.URL},
+		{"--output", "json", "version"},
+		{"--output", "json", "schema"},
+		{"auth", "list"},
+		{"--output", "json", "auth", "list"},
+		{"auth", "status"},
+		{"--output", "json", "auth", "status"},
+		{"help"},
+	}
+	for _, args := range cases {
+		out.Reset()
+		errOut.Reset()
+		if code := app.Execute(context.Background(), args); code != exitcode.OK {
+			t.Fatalf("args %v failed: code=%d stdout=%s stderr=%s", args, code, out.String(), errOut.String())
+		}
+		if errOut.Len() != 0 {
+			t.Fatalf("args %v wrote unexpected stderr: %q", args, errOut.String())
+		}
+	}
+	if hits := updateHits.Load(); hits != 0 {
+		t.Fatalf("expected 0 background update checks for completion/upgrade/local commands, got %d", hits)
+	}
+}
+
+func TestUpdateCheckHandlesNilErrOutWithoutPanic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.txt":
+			_, _ = w.Write([]byte("v0.9.0\n"))
+		case "/v1/open/briefing":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "OK", "data": map[string]any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	app, out, _, _, clk := newTestApp(t, srv.URL)
+	app.ErrOut = nil
+	app.Updates = &update.Checker{
+		Current:   "0.6.2",
+		URL:       srv.URL + "/latest.txt",
+		StatePath: filepath.Join(t.TempDir(), "update-check.json"),
+		Now:       clk.Now,
+	}
+
+	if code := app.Execute(context.Background(), []string{"briefing"}); code != exitcode.OK {
+		t.Fatalf("briefing with nil ErrOut failed: code=%d stdout=%s", code, out.String())
 	}
 }

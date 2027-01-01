@@ -32,9 +32,10 @@ func (a *App) newDramaCmd() *cobra.Command {
 		initTitle string
 	)
 	initCmd := &cobra.Command{
-		Use:   "init",
-		Short: "Initialize a local Markdown source-of-truth workspace for a drama project",
-		Args:  cobra.NoArgs,
+		Use:         "init",
+		Short:       "Initialize a local Markdown source-of-truth workspace for a drama project",
+		Args:        cobra.NoArgs,
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(initDir) == "" || strings.TrimSpace(initTitle) == "" {
 				return exitcode.InvalidArg("--dir and --title are required")
