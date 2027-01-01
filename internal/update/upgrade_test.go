@@ -665,3 +665,59 @@ func TestResolveSkillTargetParentsReusesAuthHostDetectionCaseInsensitive(t *test
 		t.Fatalf("expected %q in resolved skill target parents %v", want, parents)
 	}
 }
+
+func TestSafeDownloadClientBlocksNonHTTPSAndExcessiveRedirects(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/downgrade":
+			http.Redirect(w, r, "http://insecure.example.com/payload", http.StatusFound)
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		case "/ok-redirect":
+			http.Redirect(w, r, "/final", http.StatusFound)
+		case "/final":
+			_, _ = w.Write([]byte("v0.8.2\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	u := &Upgrader{Client: srv.Client()}
+
+	t.Run("downloadFile rejects redirect to non-loopback http", func(t *testing.T) {
+		dst := filepath.Join(t.TempDir(), "archive.tar.gz")
+		_, err := u.downloadFile(context.Background(), srv.URL+"/downgrade", dst, 1024, time.Second)
+		if !errors.Is(err, ErrInvalidOption) || !strings.Contains(err.Error(), "must use https://") {
+			t.Fatalf("expected ErrInvalidOption https error, got %v", err)
+		}
+	})
+
+	t.Run("fetchGitHubLatest rejects redirect to non-loopback http", func(t *testing.T) {
+		_, err := fetchGitHubLatest(context.Background(), srv.Client(), srv.URL+"/downgrade")
+		if !errors.Is(err, ErrInvalidOption) || !strings.Contains(err.Error(), "must use https://") {
+			t.Fatalf("expected ErrInvalidOption https error, got %v", err)
+		}
+	})
+
+	t.Run("fetchLatestText rejects redirect to non-loopback http", func(t *testing.T) {
+		_, err := fetchLatestText(context.Background(), srv.Client(), srv.URL+"/downgrade", time.Second)
+		if !errors.Is(err, ErrInvalidOption) || !strings.Contains(err.Error(), "must use https://") {
+			t.Fatalf("expected ErrInvalidOption https error, got %v", err)
+		}
+	})
+
+	t.Run("excessive redirects are stopped at limit", func(t *testing.T) {
+		_, err := fetchLatestText(context.Background(), srv.Client(), srv.URL+"/loop", time.Second)
+		if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+			t.Fatalf("expected redirect limit error, got %v", err)
+		}
+	})
+
+	t.Run("valid loopback redirect succeeds", func(t *testing.T) {
+		got, err := fetchLatestText(context.Background(), srv.Client(), srv.URL+"/ok-redirect", time.Second)
+		if err != nil || got != "0.8.2" {
+			t.Fatalf("fetchLatestText ok-redirect = (%q, %v), want (0.8.2, nil)", got, err)
+		}
+	})
+}

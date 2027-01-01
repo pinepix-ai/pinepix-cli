@@ -18,9 +18,10 @@ import (
 func (a *App) newVersionCmd() *cobra.Command {
 	var checkLatest bool
 	cmd := &cobra.Command{
-		Use:   "version",
-		Short: "Print CLI version and build metadata (optionally check for newer releases)",
-		Args:  cobra.NoArgs,
+		Use:         "version",
+		Short:       "Print CLI version and build metadata (optionally check for newer releases)",
+		Args:        cobra.NoArgs,
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			info := version.Get()
 			if a.Updates != nil && strings.TrimSpace(a.Updates.Current) != "" {
@@ -74,10 +75,11 @@ func (a *App) newUpgradeCmd() *cobra.Command {
 		yes        bool
 	)
 	cmd := &cobra.Command{
-		Use:     "upgrade",
-		Aliases: []string{"update"},
-		Short:   "Check for or install a newer Pine Pix CLI release and refresh bundled skills (requires --yes)",
-		Args:    cobra.NoArgs,
+		Use:         "upgrade",
+		Aliases:     []string{"update"},
+		Short:       "Check for or install a newer Pine Pix CLI release and refresh bundled skills (requires --yes)",
+		Args:        cobra.NoArgs,
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a.suppressUpdateNotice = true
 
@@ -300,8 +302,9 @@ func (a *App) newBriefingCmd() *cobra.Command {
 
 func (a *App) newSchemaCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "schema [command...]",
-		Short: "Return machine-readable JSON schema for a leaf command or list all documented commands",
+		Use:         "schema [command...]",
+		Short:       "Return machine-readable JSON schema for a leaf command or list all documented commands",
+		Annotations: skipUpdateCheckAnnotations(),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return a.emitSuccess(cmd.CommandPath(), "", "", map[string]any{

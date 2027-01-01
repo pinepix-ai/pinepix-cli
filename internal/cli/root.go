@@ -15,6 +15,12 @@ import (
 	"github.com/pinepix-ai/pinepix-cli/internal/version"
 )
 
+const annotationSkipUpdateCheck = "skipUpdateCheck"
+
+func skipUpdateCheckAnnotations() map[string]string {
+	return map[string]string{annotationSkipUpdateCheck: "true"}
+}
+
 func (a *App) NewRootCmd() *cobra.Command {
 	a.flags = GlobalFlags{Output: string(output.FormatJSON)}
 	var showVersion bool
@@ -100,6 +106,17 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.newSpaceCmd(),
 	)
 	rejectUnknownSubcommands(root)
+
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	for _, sub := range root.Commands() {
+		if sub.Name() == "completion" || sub.Name() == "help" {
+			if sub.Annotations == nil {
+				sub.Annotations = make(map[string]string)
+			}
+			sub.Annotations[annotationSkipUpdateCheck] = "true"
+		}
+	}
 
 	// Wrap flag parsing errors as semantic exit code 2.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
@@ -189,10 +206,10 @@ func shouldSkipUpdateCheck(cmd *cobra.Command) bool {
 		return true
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		name := c.Name()
-		if name == "completion" || strings.HasPrefix(name, "__complete") ||
-			name == "upgrade" || name == "update" ||
-			name == "help" || name == "version" || name == "schema" {
+		if c.Annotations[annotationSkipUpdateCheck] == "true" {
+			return true
+		}
+		if strings.HasPrefix(c.Name(), "__complete") {
 			return true
 		}
 	}

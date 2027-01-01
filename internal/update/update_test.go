@@ -134,3 +134,38 @@ func TestCheckerCheckReleasesLockDuringHTTPFetch(t *testing.T) {
 		t.Fatal("timed out waiting for Check to finish")
 	}
 }
+
+func TestCheckerCheckAllowsRollbackWhenRemoteLatestDrops(t *testing.T) {
+	var body atomic.Value
+	body.Store("v0.5.0\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	statePath := filepath.Join(t.TempDir(), "update-check.json")
+	c := &Checker{
+		Current:   "0.3.1",
+		URL:       srv.URL,
+		StatePath: statePath,
+		Now:       func() time.Time { return now },
+	}
+
+	if got := c.Check(context.Background()); got != (Result{Latest: "0.5.0", Fresh: true}) {
+		t.Fatalf("initial Check = %+v, want {Latest:0.5.0 Fresh:true}", got)
+	}
+
+	// Remote latest.txt rolls back from v0.5.0 to v0.4.0 on the next refresh window.
+	now = now.Add(checkInterval)
+	body.Store("v0.4.0\n")
+	if got := c.Check(context.Background()); got != (Result{Latest: "0.4.0", Fresh: true}) {
+		t.Fatalf("post-rollback Check = %+v, want {Latest:0.4.0 Fresh:true}", got)
+	}
+	if got := c.Check(context.Background()); got != (Result{Latest: "0.4.0", Fresh: false}) {
+		t.Fatalf("cached Check after rollback = %+v, want {Latest:0.4.0 Fresh:false}", got)
+	}
+	if got := c.CachedNewer(); got != "0.4.0" {
+		t.Fatalf("CachedNewer after rollback = %q, want 0.4.0", got)
+	}
+}

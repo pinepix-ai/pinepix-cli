@@ -115,7 +115,7 @@ func (c *Checker) Check(ctx context.Context) Result {
 	}
 	st = c.load()
 	if fetchErr == nil && fetched != "" {
-		st.Latest = pickNewest(fetched, st.Latest)
+		st.Latest = pickNewest(fetched, c.observed)
 		_ = c.save(st)
 	}
 	latest := pickNewest(st.Latest, c.observed)
@@ -238,10 +238,7 @@ func fetchLatestText(ctx context.Context, client *http.Client, targetURL string,
 	if err != nil {
 		return "", err
 	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := safeDownloadClient(client).Do(req)
 	if err != nil {
 		return "", err
 	}

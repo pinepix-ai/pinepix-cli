@@ -163,7 +163,7 @@ func fetchGitHubLatest(ctx context.Context, client *http.Client, apiURL string) 
 		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
+	resp, err := safeDownloadClient(client).Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -229,4 +229,29 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+const maxDownloadRedirects = 10
+
+// safeDownloadClient returns a shallow copy of base whose CheckRedirect validates every
+// redirect hop with validateDownloadURL and enforces a bounded redirect count.
+func safeDownloadClient(base *http.Client) *http.Client {
+	var cp http.Client
+	if base != nil {
+		cp = *base
+	}
+	prevCheck := cp.CheckRedirect
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxDownloadRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxDownloadRedirects)
+		}
+		if err := validateDownloadURL(req.URL.String(), "redirect target URL"); err != nil {
+			return err
+		}
+		if prevCheck != nil {
+			return prevCheck(req, via)
+		}
+		return nil
+	}
+	return &cp
 }

@@ -347,6 +347,11 @@ func TestUpdateCheckSkipsCompletionAndLocalCommandsWithLeadingGlobalFlags(t *tes
 		{"--output", "json", "upgrade", "--check", "--cdn-base-url", apiSrv.URL},
 		{"--output", "json", "version"},
 		{"--output", "json", "schema"},
+		{"auth", "list"},
+		{"--output", "json", "auth", "list"},
+		{"auth", "status"},
+		{"--output", "json", "auth", "status"},
+		{"help"},
 	}
 	for _, args := range cases {
 		out.Reset()

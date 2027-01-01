@@ -23,7 +23,7 @@ func (u *Upgrader) downloadFile(ctx context.Context, rawURL, dstPath string, lim
 	if err != nil {
 		return "", err
 	}
-	resp, err := u.httpClient().Do(req)
+	resp, err := safeDownloadClient(u.httpClient()).Do(req)
 	if err != nil {
 		return "", err
 	}

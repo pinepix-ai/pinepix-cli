@@ -242,12 +242,23 @@ acquire_lock() {
   fi
 
   if [ "$stale" -eq 1 ]; then
-    rm -f "$LOCK_PID_FILE" 2>/dev/null || true
-    rmdir "$LOCK_DIR" 2>/dev/null || true
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      printf '%s\n' "$$" > "$LOCK_PID_FILE"
-      LOCK_ACQUIRED=1
-      return 0
+    local stale_dir="${LOCK_DIR}.stale.$$"
+    if mv "$LOCK_DIR" "$stale_dir" 2>/dev/null; then
+      local moved_pid=""
+      if [ -f "${stale_dir}/pid" ]; then
+        moved_pid="$(tr -d '[:space:]' < "${stale_dir}/pid" 2>/dev/null || true)"
+      fi
+      if [ -n "$moved_pid" ] && [[ "$moved_pid" =~ ^[0-9]+$ ]] && kill -0 "$moved_pid" 2>/dev/null; then
+        mv "$stale_dir" "$LOCK_DIR" 2>/dev/null || true
+        echo "Another pinepix installation appears to be running (lock: ${LOCK_DIR})." >&2
+        exit 1
+      fi
+      rm -rf "$stale_dir" 2>/dev/null || true
+      if mkdir "$LOCK_DIR" 2>/dev/null; then
+        printf '%s\n' "$$" > "$LOCK_PID_FILE"
+        LOCK_ACQUIRED=1
+        return 0
+      fi
     fi
   fi
 
