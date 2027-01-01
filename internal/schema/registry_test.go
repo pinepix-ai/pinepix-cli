@@ -77,8 +77,81 @@ func TestSchemaRegistryIntegrity(t *testing.T) {
 	if ver, ok := Lookup([]string{"version"}); !ok || !hasParam(ver, "check") {
 		t.Fatalf("expected version schema to document --check, got ok=%t schema=%+v", ok, ver)
 	}
-	if draft, ok := Lookup([]string{"canvas", "draft"}); !ok || !draft.Mutates || draft.Billable || !draft.SupportsDry || !hasParam(draft, "input") || !hasParam(draft, "idempotency-key") {
-		t.Fatalf("expected non-billable dry-runnable canvas draft schema with --input and --idempotency-key, got ok=%t schema=%+v", ok, draft)
+	if draft, ok := Lookup([]string{"canvas", "draft"}); !ok || !draft.Mutates || draft.Billable || !draft.SupportsDry || !hasParam(draft, "input") || hasParam(draft, "idempotency-key") {
+		t.Fatalf("expected non-billable dry-runnable canvas draft schema with --input and without global --idempotency-key, got ok=%t schema=%+v", ok, draft)
+	}
+	for _, tc := range []struct {
+		cmd   []string
+		param string
+	}{
+		{[]string{"canvas", "get"}, "projectId"},
+		{[]string{"drama", "get"}, "projectId"},
+		{[]string{"pdp", "get"}, "planId"},
+		{[]string{"remake", "stop"}, "remakeId"},
+	} {
+		sc, ok := Lookup(tc.cmd)
+		if !ok || !hasParam(sc, tc.param) {
+			t.Fatalf("expected %v schema to document positional param %q, got ok=%t schema=%+v", tc.cmd, tc.param, ok, sc)
+		}
+	}
+	hasExit := func(s CommandSchema, code int) bool {
+		for _, c := range s.ExitCodes {
+			if c == code {
+				return true
+			}
+		}
+		return false
+	}
+	for _, cmdPath := range [][]string{{"job", "watch"}, {"job", "download"}} {
+		sc, ok := Lookup(cmdPath)
+		if !ok || !hasExit(sc, 13) {
+			t.Fatalf("expected %v schema to include exit code 13, got ok=%t exits=%v", cmdPath, ok, sc.ExitCodes)
+		}
+	}
+	if creditsSummary, ok := Lookup([]string{"credits", "summary"}); !ok || hasParam(creditsSummary, "details") {
+		t.Fatalf("expected credits summary schema without unconsumed --details param, got ok=%t schema=%+v", ok, creditsSummary)
+	}
+	if jobList, ok := Lookup([]string{"job", "list"}); !ok {
+		t.Fatalf("missing job list schema")
+	} else {
+		var statusParam *ParamSchema
+		for i := range jobList.Params {
+			if jobList.Params[i].Name == "status" {
+				statusParam = &jobList.Params[i]
+				break
+			}
+		}
+		if statusParam == nil || len(statusParam.Enum) != 7 || statusParam.Enum[0] != "PENDING" {
+			t.Fatalf("expected job list status enum with 7 statuses starting with PENDING, got %+v", statusParam)
+		}
+	}
+	if scriptCmd, ok := Lookup([]string{"remake", "step", "script"}); !ok {
+		t.Fatalf("missing remake step script schema")
+	} else {
+		for _, p := range scriptCmd.Params {
+			if p.Name == "mode" && p.Default != nil {
+				t.Fatalf("remake step script --mode must not advertise drifted non-empty default, got %v", p.Default)
+			}
+		}
+	}
+	if authLogin, ok := Lookup([]string{"auth", "login"}); !ok {
+		t.Fatalf("missing auth login schema")
+	} else {
+		foundProjectRead := false
+		for _, p := range authLogin.Params {
+			if p.Name == "scopes" {
+				if scopes, ok := p.Default.([]string); ok {
+					for _, s := range scopes {
+						if s == "project:read" {
+							foundProjectRead = true
+						}
+					}
+				}
+			}
+		}
+		if !foundProjectRead {
+			t.Fatalf("expected auth login default scopes to include project:read, got %+v", authLogin.Params)
+		}
 	}
 	if shotImg, ok := Lookup([]string{"drama", "shot", "image"}); !ok || !hasParam(shotImg, "character-layout") || !hasParam(shotImg, "scene-multiview") {
 		t.Fatalf("expected drama shot image schema to document --character-layout and --scene-multiview, got ok=%t schema=%+v", ok, shotImg)

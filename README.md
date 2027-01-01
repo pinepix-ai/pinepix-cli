@@ -65,7 +65,7 @@ pinepix
 ├── remake    quote | list | status | stop | export-jianying | step (options | people | create | list | get | settings | quote | erase | analyze | script | prompts | edit | storyboard | video | select-version | deliver)
 ├── translate languages | quote | run | status | download | multi (create | list | confirm | reopen | cancel | resume)
 ├── pdp       list | get | plan | generate
-├── canvas    list | create | get | clone | sync
+├── canvas    list | create | get | clone | sync | draft
 ├── drama     init | create | list | get | source-register | diff | push | shots | episode (add | delete) | quote | generate | shot | compose | export-jianying
 └── space     info | folders | assets
 ```

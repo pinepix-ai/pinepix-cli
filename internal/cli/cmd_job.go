@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,13 +47,17 @@ func (a *App) newJobListCmd() *cobra.Command {
 		Short: "List recent asynchronous jobs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			normStatus, err := normalizeJobListStatus(status)
+			if err != nil {
+				return err
+			}
 			client, profile, err := a.newAPIClient()
 			if err != nil {
 				return err
 			}
 			q := url.Values{}
-			if status != "" {
-				q.Set("status", status)
+			if normStatus != "" {
+				q.Set("status", normStatus)
 			}
 			if limit > 0 {
 				q.Set("limit", strconv.Itoa(limit))
@@ -70,7 +75,7 @@ func (a *App) newJobListCmd() *cobra.Command {
 			return a.emitSuccess(cmd.CommandPath(), profile, meta.RequestID, resp)
 		},
 	}
-	cmd.Flags().StringVar(&status, "status", "", "Filter by status (QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED)")
+	cmd.Flags().StringVar(&status, "status", "", "Filter by status (PENDING | SUBMITTING | RUNNING | NEEDS_RECONCILE | SUCCEEDED | FAILED | CANCELLED)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum number of jobs to return")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Pagination cursor")
 	return cmd
@@ -222,8 +227,9 @@ func downloadAllJobOutputs(
 		if dlURL == "" {
 			return nil, reqID, exitcode.New(exitcode.GeneralError, "NO_DOWNLOAD_URL", "asset download endpoint returned an empty downloadUrl for "+id)
 		}
-		fileName := resolveDownloadFileName(job.JobID, id, idx+1, assetDL.FileName, assetDL.MimeType)
-		dl, err := client.DownloadToFile(ctx, dlURL, filepath.Join(outDir, fileName), false)
+		dl, err := client.DownloadToDir(ctx, dlURL, outDir, func(contentType string) string {
+			return resolveDownloadFileName(job.JobID, id, idx+1, assetDL.FileName, contentType)
+		}, false)
 		if err != nil {
 			return nil, reqID, err
 		}
@@ -538,32 +544,83 @@ func (a *App) newJobDownloadCmd() *cobra.Command {
 	return cmd
 }
 
-func resolveDownloadFileName(jobID, assetID string, index int, serverFileName, mimeType string) string {
-	if clean := filepath.Base(strings.TrimSpace(serverFileName)); clean != "" && clean != "." && clean != "/" {
+func normalizeJobListStatus(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	upper := strings.ToUpper(trimmed)
+	switch upper {
+	case "PENDING", "SUBMITTING", "RUNNING", "NEEDS_RECONCILE", "SUCCEEDED", "FAILED", "CANCELLED":
+		return upper, nil
+	default:
+		return "", exitcode.InvalidArg(fmt.Sprintf("invalid --status %q (expected PENDING | SUBMITTING | RUNNING | NEEDS_RECONCILE | SUCCEEDED | FAILED | CANCELLED)", raw))
+	}
+}
+
+func resolveDownloadFileName(jobID, assetID string, index int, serverFileName, contentType string) string {
+	if clean := filepath.Base(strings.TrimSpace(serverFileName)); clean != "" && clean != "." && clean != ".." && clean != "/" {
 		return fmt.Sprintf("%02d-%s", index, clean)
 	}
-	ext := ".bin"
-	if ct := strings.TrimSpace(strings.Split(mimeType, ";")[0]); ct != "" {
-		switch strings.ToLower(ct) {
-		case "image/png":
-			ext = ".png"
-		case "image/jpeg":
-			ext = ".jpg"
-		case "image/webp":
-			ext = ".webp"
-		case "video/mp4":
-			ext = ".mp4"
-		case "audio/mpeg":
-			ext = ".mp3"
-		case "audio/wav":
-			ext = ".wav"
-		default:
-			if exts, _ := mime.ExtensionsByType(ct); len(exts) > 0 {
-				ext = exts[0]
-			}
-		}
-	}
+	ext := extFromContentType(contentType)
 	return fmt.Sprintf("%s-%02d-%s%s", jobID, index, assetID, ext)
+}
+
+func extFromContentType(contentType string) string {
+	ct := strings.TrimSpace(contentType)
+	if mediaType, _, err := mime.ParseMediaType(ct); err == nil {
+		ct = mediaType
+	} else {
+		ct = strings.TrimSpace(strings.Split(ct, ";")[0])
+	}
+	ct = strings.ToLower(ct)
+	if ct == "" || ct == "application/octet-stream" {
+		return ".bin"
+	}
+	switch ct {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/avif":
+		return ".avif"
+	case "video/mp4":
+		return ".mp4"
+	case "video/quicktime":
+		return ".mov"
+	case "video/webm":
+		return ".webm"
+	case "audio/mpeg":
+		return ".mp3"
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return ".wav"
+	case "audio/mp4", "audio/x-m4a":
+		return ".m4a"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/flac":
+		return ".flac"
+	case "audio/aac":
+		return ".aac"
+	case "application/x-subrip":
+		return ".srt"
+	case "text/vtt":
+		return ".vtt"
+	case "application/json":
+		return ".json"
+	case "application/zip":
+		return ".zip"
+	default:
+		if exts, _ := mime.ExtensionsByType(ct); len(exts) > 0 {
+			slices.Sort(exts)
+			return exts[0]
+		}
+		return ".bin"
+	}
 }
 
 // jobFailure turns a job that ended without a result into exit 1, so scripts cannot mistake it for success.

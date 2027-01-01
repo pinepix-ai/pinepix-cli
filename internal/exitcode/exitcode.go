@@ -18,12 +18,13 @@ const (
 
 // CodedError carries a semantic exit code and machine-readable error payload.
 type CodedError struct {
-	Code      int
-	ErrCode   string
-	Message   string
-	Details   any
-	RequestID string
-	Cause     error
+	Code       int
+	ErrCode    string
+	Message    string
+	Details    any
+	RequestID  string
+	HTTPStatus int
+	Cause      error
 }
 
 func (e *CodedError) Error() string {

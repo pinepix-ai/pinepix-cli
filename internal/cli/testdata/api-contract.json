@@ -180,7 +180,7 @@
       "doc.edges[].targetHandle": "string",
       "doc.nodes": "array",
       "doc.nodes[]": "object",
-      "doc.nodes[].assetId": "int64",
+      "doc.nodes[].assetId": "string",
       "doc.nodes[].data": "object",
       "doc.nodes[].data.assetId": "any",
       "doc.nodes[].data.draftClientId": "any",
