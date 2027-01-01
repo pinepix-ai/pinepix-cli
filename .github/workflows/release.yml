@@ -28,8 +28,16 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run tests before release
-        run: go test -race -count=1 ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Run lint, tests, and publish script tests before release
+        run: |
+          make lint
+          make test
+          node --test scripts/publish-cdn.test.mjs
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
@@ -94,6 +102,9 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
+
+      - name: Test CDN publish script before publishing
+        run: node --test scripts/publish-cdn.test.mjs
 
       - name: Download release archives directly from GitHub Release (0 Actions artifact storage)
         env:

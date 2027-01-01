@@ -47,6 +47,12 @@ function Resolve-VersionTag {
 
 $arch = Resolve-Arch
 $tag = Resolve-VersionTag -Requested $Version -DownloadSource $Source -CdnBase $CdnBaseUrl -Repository $Repo
+if (-not $tag.StartsWith("v")) {
+    $tag = "v$tag"
+}
+if ($tag -notmatch '^v\d+\.\d+\.\d+([+-][A-Za-z0-9._-]+)?$') {
+    throw "Invalid release tag: '$tag' (expected vX.Y.Z)"
+}
 $cleanVer = $tag.TrimStart("v")
 
 if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
@@ -64,6 +70,7 @@ $checksumsUrl = "$BaseUrl/checksums.txt"
 
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pinepix-install-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $workDir | Out-Null
+$stagedPath = $null
 
 try {
     $archivePath = Join-Path $workDir $archiveName
@@ -94,22 +101,48 @@ try {
 
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $binDst = Join-Path $InstallDir "pinepix.exe"
-    $backupPath = Join-Path $workDir "pinepix.exe.bak"
-    if (Test-Path $binDst) {
-        Copy-Item -Path $binDst -Destination $backupPath -Force
+
+    # Best-effort sweep of stale backups left behind by earlier in-use upgrades.
+    Get-ChildItem -Path $InstallDir -Filter "pinepix.exe.old*" -ErrorAction SilentlyContinue | ForEach-Object {
+        Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue
     }
 
+    # Stage inside InstallDir with an .exe suffix so smoke verification runs before touching the live binary.
+    $stagedPath = Join-Path $InstallDir (".pinepix-install-" + [System.Guid]::NewGuid().ToString("N") + ".exe")
+    Copy-Item -Path $binSrc -Destination $stagedPath -Force
+
+    $prevNoUpdateCheck = $env:PINEPIX_NO_UPDATE_CHECK
     try {
-        Copy-Item -Path $binSrc -Destination $binDst -Force
-        & $binDst version --output json | Out-Null
+        $env:PINEPIX_NO_UPDATE_CHECK = "1"
+        & $stagedPath version --output json | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            throw "Installed pinepix.exe failed smoke check with exit code $LASTEXITCODE"
+            throw "Staged pinepix.exe failed smoke check with exit code $LASTEXITCODE"
         }
+    } finally {
+        if ($null -eq $prevNoUpdateCheck) {
+            Remove-Item Env:PINEPIX_NO_UPDATE_CHECK -ErrorAction SilentlyContinue
+        } else {
+            $env:PINEPIX_NO_UPDATE_CHECK = $prevNoUpdateCheck
+        }
+    }
+
+    # Windows permits renaming a running .exe aside even when overwriting it directly is locked.
+    $oldPath = $null
+    if (Test-Path $binDst) {
+        $oldPath = Join-Path $InstallDir ("pinepix.exe.old." + $PID + "." + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+        Move-Item -Path $binDst -Destination $oldPath -Force
+    }
+    try {
+        Move-Item -Path $stagedPath -Destination $binDst -Force
+        $stagedPath = $null
     } catch {
-        if (Test-Path $backupPath) {
-            Copy-Item -Path $backupPath -Destination $binDst -Force
+        if ($oldPath -and (Test-Path $oldPath) -and -not (Test-Path $binDst)) {
+            Move-Item -Path $oldPath -Destination $binDst -Force -ErrorAction SilentlyContinue
         }
         throw
+    }
+    if ($oldPath -and (Test-Path $oldPath)) {
+        Remove-Item -Path $oldPath -Force -ErrorAction SilentlyContinue
     }
 
     if (-not $NoSkills) {
@@ -121,7 +154,7 @@ try {
                 $targets = @(
                     (Join-Path $env:USERPROFILE ".agents\skills\$skillName")
                 )
-                foreach ($hostDir in @(".codex", ".claude", ".workbuddy", ".cursor", ".trae", ".codeium\windsurf", ".copilot", ".gemini")) {
+                foreach ($hostDir in @(".codex", ".claude", ".workbuddy", ".cursor", ".trae", ".codeium\windsurf", ".copilot", ".config\opencode", ".gemini")) {
                     $base = Join-Path $env:USERPROFILE $hostDir
                     if (Test-Path $base) {
                         $targets += (Join-Path $base "skills\$skillName")
@@ -130,10 +163,28 @@ try {
                 foreach ($dst in $targets) {
                     $parent = Split-Path -Parent $dst
                     New-Item -ItemType Directory -Path $parent -Force | Out-Null
-                    if (Test-Path $dst) {
-                        Remove-Item -Path $dst -Recurse -Force
+                    $tmpSkill = Join-Path $parent (".pinepix-skill-" + [System.Guid]::NewGuid().ToString("N"))
+                    $bakSkill = $null
+                    Copy-Item -Path $skillDir.FullName -Destination $tmpSkill -Recurse -Force
+                    try {
+                        if (Test-Path $dst) {
+                            $bakSkill = Join-Path $parent (".pinepix-skill-bak-" + $PID + "-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+                            Move-Item -Path $dst -Destination $bakSkill -Force
+                        }
+                        Move-Item -Path $tmpSkill -Destination $dst -Force
+                        $tmpSkill = $null
+                        if ($bakSkill -and (Test-Path $bakSkill)) {
+                            Remove-Item -Path $bakSkill -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                    } catch {
+                        if ($bakSkill -and (Test-Path $bakSkill) -and -not (Test-Path $dst)) {
+                            Move-Item -Path $bakSkill -Destination $dst -Force -ErrorAction SilentlyContinue
+                        }
+                        if ($tmpSkill -and (Test-Path $tmpSkill)) {
+                            Remove-Item -Path $tmpSkill -Recurse -Force -ErrorAction SilentlyContinue
+                        }
+                        throw
                     }
-                    Copy-Item -Path $skillDir.FullName -Destination $dst -Recurse -Force
                 }
             }
             Write-Host "Installed Pine Pix skills into detected agent skill directories."
@@ -149,6 +200,9 @@ try {
         Write-Host "Optional: install ffmpeg (e.g. 'winget install Gyan.FFmpeg') for local multi-shot tail-frame extraction and loudness-normalized video concat."
     }
 } finally {
+    if ($stagedPath -and (Test-Path $stagedPath)) {
+        Remove-Item -Path $stagedPath -Force -ErrorAction SilentlyContinue
+    }
     if (Test-Path $workDir) {
         Remove-Item -Path $workDir -Recurse -Force
     }
